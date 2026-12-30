@@ -1,0 +1,357 @@
+#include "common.h"
+
+#define HOST_CLASS L"TinyTray.Owner.6"
+#define PANEL_CLASS L"TinyTray.Meter.6"
+#define OPEN_SETTINGS (WM_APP+10)
+#define UPDATE_PANEL (WM_APP+11)
+#define TRAY_EVENT (WM_APP+12)
+#define TIMER_SENSORS 1
+#define TIMER_ATTACH 3
+
+static HINSTANCE instance;
+static HWND host,bar,panel,settings;
+static BOOL hidden,menuBusy,renderPending;
+static Surface picture;
+static NOTIFYICONDATAW ni={.cbSize=sizeof(ni)};
+static HWINEVENTHOOK barHook;
+static UINT restart;
+static int timerStep,sensorElapsed,frameElapsed;
+static BOOL trackFrames;
+static Config committed;
+static void sensorStatus(void);
+static void openGameSettings(void);
+static void shortcutPressed(void);
+static void openSettings(void);
+static void updateSettings(void);
+static void cancelSettings(void);
+static void uiRegister(void);
+static BOOL uiKey(MSG *msg);
+static void showMenu(void);
+static void attach(void);
+static void refresh(void);
+static void postRefresh(void){
+ if(host && !renderPending){renderPending=TRUE;PostMessageW(host,UPDATE_PANEL,0,0);}
+}
+static void CALLBACK moved(HWINEVENTHOOK hook,DWORD ev,HWND wnd,LONG obj,LONG child,DWORD tid,DWORD time){
+ if(wnd==bar && obj==OBJID_WINDOW)postRefresh();
+}
+static void attach(void){
+ if(panel && IsWindow(panel))return;
+ bar=FindWindowW(L"Shell_TrayWnd",NULL);
+ if(bar)panel=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_LAYERED,PANEL_CLASS,L"TinyTray",
+    WS_CHILD,0,0,1,1,bar,NULL,instance,NULL);
+ if(!panel){SetTimer(host,TIMER_ATTACH,900,NULL);return;}
+ KillTimer(host,TIMER_ATTACH);
+ if(barHook)UnhookWinEvent(barHook);
+ DWORD tid=GetWindowThreadProcessId(bar,NULL);
+ if(tid)barHook=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,NULL,moved,0,tid,WINEVENT_OUTOFCONTEXT);
+}
+typedef struct {int left,right,height,alignRight;} Slot;
+static Slot taskbarSlot(int span,int height,int start,int iconsEnd,int tray){
+ int first=start>=0&&start<span?start:span*38/100;
+ int last=iconsEnd>first&&iconsEnd<=span?iconsEnd:first+height;
+ if(first>=span/5)last=max(last,span-first);
+ int leftEnd=max(0,first-12),rightStart=min(span,last+12);
+ int rightEnd=tray>0&&tray<=span?tray-6:span-min(278,span/4);
+ int leftRoom=leftEnd-10,rightRoom=rightEnd-rightStart;
+ // A left-aligned Start can leave no room at all on the requested side.
+ BOOL right=cfg.side?(rightRoom>=96||rightRoom>=leftRoom):(leftRoom<96&&rightRoom>leftRoom);
+ if(right){
+  int end=bound(rightEnd+cfg.dx,min(rightEnd,rightStart+96),rightEnd);
+  return (Slot){max(rightStart,end-(cfg.limit?cfg.limit:450)),end,max(0,height-2),TRUE};
+ }
+ int begin=bound(10+cfg.dx,0,max(0,leftEnd-96));
+ if(cfg.limit)leftEnd=min(leftEnd,begin+cfg.limit);
+ return (Slot){begin,leftEnd,max(0,height-2),FALSE};
+}
+static int barEdge(PCWSTR name,int origin,BOOL end){
+ HWND item=bar?FindWindowExW(bar,NULL,name,NULL):NULL;
+ RECT r;
+ if(!item||!GetWindowRect(item,&r)||r.right<=r.left)return -1;
+ return (end?r.right:r.left)-origin;
+}
+static Slot slot(void){
+ RECT r={0,0,3440,53};
+ if(bar)GetWindowRect(bar,&r);
+ return taskbarSlot(r.right-r.left,r.bottom-r.top,barEdge(L"Start",r.left,FALSE),
+   barEdge(L"ReBarWindow32",r.left,TRUE),barEdge(L"TrayNotifyWnd",r.left,FALSE));
+}
+static BOOL prepare(const Metrics *m,Surface *s,Slot area){
+ int w=area.right-area.left;
+ if(!render(m,s,w,area.height))return FALSE;
+ if(s->w>w||s->h>area.height){
+  // Only for extreme user settings. Keep the entire line inside the available space.
+  Surface fit={0};int destW=s->w,destH=s->h;
+  if(destW>w){destH=max(1,MulDiv(destH,w,destW));destW=w;}
+  if(destH>area.height){destW=max(1,MulDiv(destW,area.height,destH));destH=area.height;}
+  if(!scaleSurface(&fit,s,destW,destH))return FALSE;
+  dropSurface(s);*s=fit;
+ }
+ return TRUE;
+}
+#include "overlay.h"
+static void refresh(void){
+ if(sensorMask!=wantedSensors(&cfg)){refreshSensors();sensorStatus();}
+ if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
+ if(!panel)return;
+ RECT r;
+ if(hidden||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
+  if(IsWindowVisible(panel))ShowWindow(panel,SW_HIDE);
+  return;
+ }
+ Slot area=slot();
+ if(!prepare(&data,&picture,area)){ShowWindow(panel,SW_HIDE);return;}
+ int x=area.alignRight?area.right-picture.w:area.left;
+ int y=bound((area.height+2-picture.h)/2+cfg.dy,0,area.height+2-picture.h);
+ SetWindowPos(panel,HWND_TOP,x,y,picture.w,picture.h,SWP_NOACTIVATE);
+ POINT src={0};
+ SIZE size={picture.w,picture.h};
+ BLENDFUNCTION blendFn={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+ BOOL shown=UpdateLayeredWindow(panel,NULL,NULL,&size,picture.dc,&src,0,&blendFn,ULW_ALPHA);
+ SetPropW(host,L"TinyTray.Paint",(HANDLE)(INT_PTR)(shown?1:-((int)GetLastError())));
+ if(shown){
+  if(!IsWindowVisible(panel))SetWindowPos(panel,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOMOVE|SWP_NOSIZE);
+ }
+}
+static void syncTimers(void){
+ // One wake-up and one paint for coincident FPS and hardware samples.
+ trackFrames=framesWanted();
+ BOOL hardware=wantedSensors(&cfg)!=0;
+ timerStep=trackFrames?(hardware?min(periods[cfg.period],1000):1000):periods[cfg.period];
+ sensorElapsed=frameElapsed=0;
+ if(trackFrames||hardware)SetTimer(host,TIMER_SENSORS,timerStep,NULL);
+ else KillTimer(host,TIMER_SENSORS);
+ if(!trackFrames)setTarget(0);
+}
+static BOOL tick(void){
+ BOOL changed=FALSE;
+ sensorElapsed+=timerStep;
+ if(sensorElapsed>=periods[cfg.period]){
+  sensorElapsed=0;
+  if(sensorMask){sample();sensorStatus();changed=TRUE;}
+ }
+ if(trackFrames){
+  frameElapsed+=timerStep;
+  if(frameElapsed>=1000){
+   BOOL hadTarget=target!=0;
+   frameElapsed=0;frames();
+   if(hadTarget||target)changed=TRUE;
+  }
+ }
+ return changed;
+}
+static BOOL elevate(BOOL open,BOOL fps){
+ WCHAR exe[MAX_PATH];
+ if(!GetModuleFileNameW(NULL,exe,COUNT(exe)))return FALSE;
+ SHELLEXECUTEINFOW req={.cbSize=sizeof(req),.hwnd=settings?settings:host,
+    .lpVerb=L"runas",.lpFile=exe,.lpParameters=fps?(open?L"/fps-settings":L"/fps"):(open?L"/sensor-settings":L"/sensor"),.nShow=SW_SHOWNORMAL};
+ return ShellExecuteExW(&req);
+}
+static BOOL commitSettings(void){
+ if(!saveConfig()){
+  MessageBoxW(settings?settings:host,L"Не удалось сохранить настройки в профиле Windows. Проверьте права на запись и повторите попытку.",
+   L"TinyTray",MB_OK|MB_ICONWARNING);
+  return FALSE;
+ }
+ committed=cleanProfile(&cfg);
+ return TRUE;
+}
+static BOOL restartElevated(BOOL fps){
+ // The elevated instance must see the new profile when it starts.
+ Config before=committed;
+ if(!commitSettings())return FALSE;
+ if(!elevate(settings!=NULL,fps)){
+  committed=before;
+  if(!storeProfile(&before))MessageBoxW(settings?settings:host,
+    L"Не удалось восстановить старый профиль. Новые параметры остались сохранёнными.",L"TinyTray",MB_OK|MB_ICONWARNING);
+  return FALSE;
+ }
+ if(settings)DestroyWindow(settings);
+ DestroyWindow(host);return TRUE;
+}
+static void enableRyzen(void){
+ if(sensor.state!=RYZEN_NEEDS_ADMIN)return;
+ Config before=cfg;
+ cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;
+ if(!restartElevated(FALSE))cfg=before;
+}
+static void sensorStatus(void){
+ if(!host)return;
+ SetPropW(host,L"TinyTray.Opacity",(HANDLE)(INT_PTR)(cfg.opacity+1));
+ SetPropW(host,L"TinyTray.CPU.State",(HANDLE)(INT_PTR)(sensor.state+1));
+ SetPropW(host,L"TinyTray.CPU.Celsius",(HANDLE)(INT_PTR)(data.cpuTemp+1));
+ SetPropW(host,L"TinyTray.CPU.HResult",(HANDLE)(ULONG_PTR)(DWORD)sensor.status);
+}
+static BOOL applyConfig(BOOL prompt){
+ BOOL hadTrace=session!=0,wantTrace=cfg.quality==QUALITY_FINE&&framesWanted();
+ if(wantTrace){
+  if(!session)startTrace();
+  if(!session && prompt){
+   if(traceError==ERROR_ACCESS_DENIED){
+    if(MessageBoxW(settings?settings:host,
+      L"Покадровая статистика требует прав администратора. Перезапустить TinyTray с запросом Windows?\n\nОбычный FPS доступен без повышения прав.",
+      L"TinyTray",MB_YESNO|MB_ICONQUESTION)!=IDYES)return FALSE;
+    return restartElevated(TRUE);
+   }
+   WCHAR message[128];wsprintfW(message,L"Сбор ETW недоступен. Код Windows %u.",traceError);
+   MessageBoxW(settings?settings:host,message,L"TinyTray",MB_OK|MB_ICONINFORMATION);return FALSE;
+  }
+ }
+ if(!commitSettings()){
+  if(!hadTrace&&session)stopTrace();
+  return FALSE;
+ }
+ if(!wantTrace&&session)stopTrace();
+ refreshSensors();sensorStatus();syncTimers();postRefresh();return TRUE;
+}
+static void showMenu(void){
+ if(menuBusy)return;
+ if(settings){openSettings();return;}
+ menuBusy=TRUE;
+ HMENU m=CreatePopupMenu();POINT pt;GetCursorPos(&pt);
+ AppendMenuW(m,0,7,L"Настройки…");SetMenuDefaultItem(m,7,FALSE);
+ WCHAR key[72],item[120];
+ if(hud.keyId)shortcutName(key,hud.mods,hud.key);
+ else lstrcpyW(key,hud.keyError?L"Сочетание занято":L"Выкл.");
+ wsprintfW(item,L"Оверлей в игре…\t%s",key);
+ AppendMenuW(m,0,10,item);
+ if(gameWindow)AppendMenuW(m,0,11,L"Выключить оверлей в игре");
+ AppendMenuW(m,MF_SEPARATOR,0,NULL);
+ AppendMenuW(m,cfg.side?0:MF_CHECKED,1,L"Слева от «Пуска»");
+ AppendMenuW(m,cfg.side?MF_CHECKED:0,2,L"Справа у часов");
+ AppendMenuW(m,cfg.opacity?0:MF_CHECKED,8,L"Прозрачный фон");
+ AppendMenuW(m,0,3,hidden?L"Показать строку":L"Скрыть строку");
+ AppendMenuW(m,MF_SEPARATOR,0,NULL);
+ AppendMenuW(m,cfg.quality!=QUALITY_OFF&&cfg.enabled[BLOCK_FPS]?MF_CHECKED:0,4,L"Показывать FPS");
+ AppendMenuW(m,session?MF_CHECKED:0,5,L"Покадровый режим ETW…");
+ if(sensor.state==RYZEN_NEEDS_ADMIN)AppendMenuW(m,0,9,L"Включить датчик Ryzen от администратора…");
+ AppendMenuW(m,MF_SEPARATOR,0,NULL);
+ AppendMenuW(m,0,6,L"Выход");
+ SetForegroundWindow(host);
+ int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,host,NULL);
+ DestroyMenu(m);PostMessageW(host,WM_NULL,0,0);menuBusy=FALSE;
+ Config before=cfg;
+ if(id==1||id==2){
+  if(cfg.side!=id-1){cfg.side=id-1;cfg.dx=cfg.dy=cfg.limit=0;}
+  hidden=FALSE;
+ }
+ if(id==3){hidden=!hidden;postRefresh();return;}
+ if(id==8)setTransparent(cfg.opacity!=0);
+ if(id==9){enableRyzen();return;}
+ if(id==4){
+  cfg.quality=cfg.quality!=QUALITY_OFF && cfg.enabled[BLOCK_FPS]?QUALITY_OFF:QUALITY_OS;
+  cfg.enabled[BLOCK_FPS]=1;
+ }
+ if(id==5){cfg.quality=session?QUALITY_OS:QUALITY_FINE;cfg.enabled[BLOCK_FPS]=1;}
+ if(id==6){DestroyWindow(host);return;}
+ if(id==7){openSettings();return;}
+ if(id==10){openGameSettings();return;}
+ if(id==11){stopGame();return;}
+ if(id && !applyConfig(TRUE)){cfg=before;postRefresh();}
+}
+static HICON meterIcon(void){
+ return (HICON)LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,
+   GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_DEFAULTCOLOR);
+}
+static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
+ if(msg==restart&&restart){attach();Shell_NotifyIconW(NIM_ADD,&ni);postRefresh();return 0;}
+ switch(msg){
+ case OPEN_SETTINGS:openSettings();return 0;
+ case WM_HOTKEY:
+  if(h==host&&hud.keyId&&w==(WPARAM)hud.keyId&&HIWORD(l)==hud.key&&(LOWORD(l)&~MOD_NOREPEAT)==hud.mods)
+   shortcutPressed();
+  return 0;
+ case GAME_MOVED:
+  hud.pending=FALSE;if(gameWindow)updateGame(GetForegroundWindow(),FALSE);return 0;
+ case UPDATE_PANEL:renderPending=FALSE;refresh();return 0;
+ case TRAY_EVENT:
+  if(l==WM_RBUTTONUP)showMenu();else if(l==WM_LBUTTONUP)openSettings();return 0;
+ case WM_RBUTTONUP:showMenu();return 0;
+ case WM_LBUTTONUP:PostMessageW(host,OPEN_SETTINGS,0,0);return 0;
+ case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+ case WM_DISPLAYCHANGE:openDisplay();prevTime=0;postRefresh();return 0;
+ case WM_TIMER:
+  if(h!=host)break;
+  if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
+  if(w==TIMER_ATTACH)attach();
+  else if(w==TIMER_SENSORS&&!tick())return 0;
+  if(settings)updateSettings();postRefresh();return 0;
+ case WM_ENDSESSION:if(w)stopTrace();return 0;
+ case WM_DESTROY:
+  if(h!=host){
+   if(panel==h)panel=NULL;
+   if(host)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
+  }
+  shutdownOverlay();
+  if(barHook)UnhookWinEvent(barHook);
+  if(settings)DestroyWindow(settings);
+  Shell_NotifyIconW(NIM_DELETE,&ni);
+  host=NULL;if(panel)DestroyWindow(panel);
+  PostQuitMessage(0);return 0;
+ }
+ return DefWindowProcW(h,msg,w,l);
+}
+#include "settings.h"
+// Explicit local restart for in-place upgrades. Do not retire a different
+// installation, a process with a settings window, or a changing window owner.
+static BOOL restartPrevious(HWND old){
+ DWORD pid=0,check=0;
+ if(FindWindowW(UI_CLASS,NULL)||!GetWindowThreadProcessId(old,&pid))return FALSE;
+ HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);
+ if(!process)return FALSE;
+ WCHAR local[1024],remote[1024];DWORD capacity=COUNT(remote);
+ DWORD n=GetModuleFileNameW(NULL,local,COUNT(local));
+ BOOL match=n&&n<COUNT(local)-32&&QueryFullProcessImageNameW(process,0,remote,&capacity);
+ if(match&&lstrcmpiW(local,remote)){
+  WCHAR *part=wcsrchr(local,L'\\');
+  if(part)lstrcpyW(part+1,L"TinyTray.previous.exe");
+  match=part&&!lstrcmpiW(local,remote);
+ }
+ BOOL ok=match&&GetWindowThreadProcessId(old,&check)&&check==pid&&!FindWindowW(UI_CLASS,NULL)
+    &&PostMessageW(old,WM_CLOSE,0,0)&&WaitForSingleObject(process,5000)==WAIT_OBJECT_0;
+ CloseHandle(process);return ok;
+}
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
+ instance=inst;
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ BOOL capture=!lstrcmpiW(args,L"/fps")||!lstrcmpiW(args,L"/fps-settings");
+ BOOL sensors=!lstrcmpiW(args,L"/sensor")||!lstrcmpiW(args,L"/sensor-settings");
+ BOOL open=!lstrcmpiW(args,L"/settings")||!lstrcmpiW(args,L"/fps-settings")||!lstrcmpiW(args,L"/sensor-settings");
+ HWND old=FindWindowW(HOST_CLASS,NULL);
+ if(old&&!lstrcmpiW(args,L"/restart")){
+  if(!restartPrevious(old))return 2;
+  old=FindWindowW(HOST_CLASS,NULL);
+ }
+ if(old && !capture && !sensors){PostMessageW(old,OPEN_SETTINGS,0,0);return 0;}
+ if(old && (capture||sensors)){
+  for(int n=0;n<40 && IsWindow(old);n++)Sleep(50);
+  if(IsWindow(old)){PostMessageW(old,OPEN_SETTINGS,0,0);return 0;}
+ }
+ loadConfig();committed=cfg;
+ if(sensors){cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;}
+ if(capture){cfg.quality=QUALITY_FINE;cfg.enabled[BLOCK_FPS]=1;}
+ initSensors();if(framesWanted())openDisplay();sample();
+ if(cfg.quality==QUALITY_FINE&&framesWanted()){
+  startTrace();
+  if(!session && capture){
+   WCHAR message[200];wsprintfW(message,L"Запустить ETW не удалось (код %u). Остаётся обычный счётчик Windows.",traceError);
+   MessageBoxW(NULL,message,L"TinyTray",MB_OK);
+  }
+ }
+ ni.hIcon=meterIcon();
+ WNDCLASSW wc={.lpfnWndProc=proc,.lpszClassName=PANEL_CLASS,.hInstance=inst,.hCursor=LoadCursorW(NULL,IDC_ARROW)};
+ RegisterClassW(&wc);wc.lpszClassName=HOST_CLASS;RegisterClassW(&wc);
+ uiRegister();overlayRegister();
+ host=CreateWindowExW(WS_EX_TOOLWINDOW,HOST_CLASS,L"TinyTray",WS_POPUP,0,0,1,1,NULL,NULL,inst,NULL);
+ if(!host){stopTrace();closeSensors();return 1;}
+ restart=RegisterWindowMessageW(L"TaskbarCreated");
+ ni.hWnd=host;ni.uID=1;ni.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;ni.uCallbackMessage=TRAY_EVENT;
+ startShortcut();
+ Shell_NotifyIconW(NIM_ADD,&ni);
+ sensorStatus();attach();syncTimers();frames();postRefresh();if(open)openSettings();
+ MSG msg;while(GetMessageW(&msg,NULL,0,0)>0){
+  if(settings && uiKey(&msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);
+ }
+ stopTrace();setTarget(0);closeSensors();dropSurface(&picture);DestroyIcon(ni.hIcon);
+ return 0;
+}

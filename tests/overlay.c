@@ -1,0 +1,228 @@
+// Isolate all windows on a disposable non-input desktop. The foreground HWND is
+// supplied by the test because GetForegroundWindow returns NULL there. No input
+// is sent to the desktop in use and no profile changes are written.
+#define UNICODE
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <psapi.h>
+static HWND activeFixture;
+static int saveFailures,warnings;
+static LSTATUS WINAPI denyWrite(HKEY key,LPCWSTR path,LPCWSTR value,DWORD type,LPCVOID bytes,DWORD count){
+ saveFailures++;return ERROR_ACCESS_DENIED;
+}
+static int WINAPI countWarning(HWND window,LPCWSTR message,LPCWSTR title,UINT flags){
+ warnings++;return IDCANCEL;
+}
+#define RegSetKeyValueW denyWrite
+#define MessageBoxW countWarning
+#define GetForegroundWindow() activeFixture
+#define wWinMain ApplicationMain
+#include "../src/main.c"
+#undef wWinMain
+#undef MessageBoxW
+#undef RegSetKeyValueW
+#undef GetForegroundWindow
+
+static HWND fixture;
+static PROCESS_INFORMATION child;
+static void finishFixture(void){
+ if(fixture&&IsWindow(fixture))PostMessageW(fixture,WM_CLOSE,0,0);
+ if(child.hProcess){WaitForSingleObject(child.hProcess,3000);CloseHandle(child.hProcess);CloseHandle(child.hThread);}
+}
+#define ASSERT_OK(c) do{if(!(c)){fprintf(stderr,"FAIL line %d: %s Win32 %lu\n",__LINE__,#c,GetLastError());finishFixture();exit(5);}}while(0)
+static void pump(int ms){
+ ULONGLONG until=GetTickCount64()+ms;
+ do{
+  MSG msg;
+  while(PeekMessageW(&msg,NULL,0,0,PM_REMOVE)){
+   TranslateMessage(&msg);DispatchMessageW(&msg);
+  }
+  ULONGLONG now=GetTickCount64();
+  if(now>=until)break;
+  MsgWaitForMultipleObjectsEx(0,NULL,(DWORD)(until-now),QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+ }while(TRUE);
+}
+static void press(void){
+ SendMessageW(host,WM_HOTKEY,hud.keyId,MAKELPARAM(hud.mods,hud.key));
+ pump(30);
+}
+static void state(BOOL visible){
+ ASSERT_OK((hud.hwnd&&IsWindowVisible(hud.hwnd))==visible);
+ if(visible){
+  RECT expected,actual;
+  ASSERT_OK(gameClient(fixture,&expected));
+  expected=gameArea(expected);
+  POINT p=gamePoint(expected,hud.pixels.w,hud.pixels.h);
+  ASSERT_OK(GetWindowRect(hud.hwnd,&actual));
+  ASSERT_OK(actual.left==p.x&&actual.top==p.y&&actual.right==p.x+hud.pixels.w&&actual.bottom==p.y+hud.pixels.h);
+  ASSERT_OK(actual.left>=expected.left&&actual.right<=expected.right&&actual.top>=expected.top&&actual.bottom<=expected.bottom);
+  DWORD style=(DWORD)GetWindowLongPtrW(hud.hwnd,GWL_EXSTYLE);
+  DWORD bits=WS_EX_TRANSPARENT|WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE;
+  ASSERT_OK((style&bits)==bits);
+  ASSERT_OK(SendMessageW(hud.hwnd,WM_NCHITTEST,0,MAKELPARAM(p.x+5,p.y+5))==HTTRANSPARENT);
+  ASSERT_OK(SendMessageW(hud.hwnd,WM_MOUSEACTIVATE,0,0)==MA_NOACTIVATE);
+ }
+}
+static void loadForTest(void){
+ DWORD n=sizeof cfg;
+ if(RegGetValueW(HKEY_CURRENT_USER,regPath,L"Profile",RRF_RT_REG_BINARY,NULL,&cfg,&n)!=ERROR_SUCCESS||!decodeConfig(&cfg,n,TRUE))cfg=preset(0);
+ // RegisterHotKey is shared even across separate desktops. Never reserve a
+ // normal user's shortcut for the duration of a benchmark.
+ cfg.game.modifiers=MOD_CONTROL|MOD_SHIFT|MOD_ALT;cfg.game.key=VK_F23;
+ cfg.game.enabled=1;cfg.quality=QUALITY_OS;cfg.selection=GAME_AUTO;cfg.period=1;
+}
+static void startFixture(WCHAR *desktop){
+ WCHAR args[]=L"tests\\presents.exe --overlay";
+ STARTUPINFOW st={.cb=sizeof(st),.lpDesktop=desktop};
+ ASSERT_OK(CreateProcessW(L"tests\\presents.exe",args,NULL,NULL,FALSE,CREATE_NO_WINDOW,NULL,NULL,&st,&child));
+ for(int i=0;i<200;i++){
+  fixture=FindWindowW(L"STATIC",L"TinyTray Direct3D fixture");
+  if(fixture&&GetPropW(fixture,L"FixtureReady"))break;
+  if(WaitForSingleObject(child.hProcess,50)==WAIT_OBJECT_0)break;
+ }
+ DWORD status,pid;GetExitCodeProcess(child.hProcess,&status);
+ printf("Direct3D process %lu, status %lu\n",child.dwProcessId,status);
+ ASSERT_OK(fixture&&GetPropW(fixture,L"FixtureReady")&&GetWindowThreadProcessId(fixture,&pid)&&pid==child.dwProcessId);
+}
+// Keep the full graph and frame-generation block populated for a repeatable
+// upper-end rendering workload. All simulated values live in this test only.
+static void graphBench(void){
+ Metrics prior=data;
+ data=example(TRUE);
+ data.count=cfg.seconds;
+ for(int n=0;n<data.count;n++){
+  data.values[n]=139+n%11;data.lows[n]=n%15?120:24;
+ }
+ Config restore=cfg;
+ cfg.show[O_PEAK]=cfg.show[O_EXTREMA]=cfg.show[O_HISTORY]=1;
+ cfg.show[O_FPS]=cfg.show[O_FG]=cfg.show[O_SCALE]=1;
+ updateGame(fixture,TRUE);
+ state(TRUE);
+ HANDLE p=GetCurrentProcess();FILETIME c,e,k0,k1,u0,u1;
+ GetProcessTimes(p,&c,&e,&k0,&u0);
+ DWORD gdi=GetGuiResources(p,GR_GDIOBJECTS);
+ LARGE_INTEGER freq,t0,t1;QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&t0);
+ int count=250;
+ for(int n=0;n<count;n++){
+  data.fps=139+n%11;data.generated=data.fps*2;data.low=n%13?137:6;history(&data);
+  updateGame(fixture,TRUE);
+ }
+ QueryPerformanceCounter(&t1);GetProcessTimes(p,&c,&e,&k1,&u1);
+ double seconds=(double)(ft(k1)+ft(u1)-ft(k0)-ft(u0))/1e7;
+ printf("Synthetic graph + FG, %d redraws at %dx%d, wall %.3f ms/paint, CPU %.3f ms/paint, %.5f%% PC if 1 Hz (render only)\n",
+   count,hud.pixels.w,hud.pixels.h,(t1.QuadPart-t0.QuadPart)*1000./freq.QuadPart/count,seconds*1000./count,seconds*100/count/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+ ASSERT_OK(GetGuiResources(p,GR_GDIOBJECTS)<=gdi+1);
+ cfg=restore;data=prior;
+}
+static void benchmark(int seconds){
+ IO_COUNTERS before,after;
+ FILETIME create,exitTime,k0,k1,u0,u1;
+ HANDLE p=GetCurrentProcess();PROCESS_MEMORY_COUNTERS_EX mem={.cb=sizeof mem};
+ int visible=0,framesSeen=0;
+ GetProcessIoCounters(p,&before);
+ GetProcessTimes(p,&create,&exitTime,&k0,&u0);
+ ULONGLONG start=GetTickCount64();
+ for(int i=0;i<seconds;i++){
+  pump(1000);
+  if(hud.hwnd&&IsWindowVisible(hud.hwnd))visible++;
+  if(data.fps)framesSeen++;
+ }
+ ULONGLONG elapsed=GetTickCount64()-start;
+ GetProcessTimes(p,&create,&exitTime,&k1,&u1);
+ GetProcessIoCounters(p,&after);
+ GetProcessMemoryInfo(p,(PROCESS_MEMORY_COUNTERS*)&mem,sizeof(mem));
+ double cpu=(double)(ft(k1)+ft(u1)-ft(k0)-ft(u0))/1e7;
+ printf("test PID %lu %.3f s, visible %d, FPS samples %d, last %d, CPU %.5f s (%.5f%% PC), WS %.2f MiB, private %.2f MiB, read %llu B / write %llu B\n",
+  GetCurrentProcessId(),elapsed/1000.,visible,framesSeen,data.fps,cpu,cpu*100000./elapsed/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS),
+  mem.WorkingSetSize/1048576.,mem.PrivateUsage/1048576.,after.ReadTransferCount-before.ReadTransferCount,after.WriteTransferCount-before.WriteTransferCount);
+ fflush(stdout);
+ ASSERT_OK(visible==(gameWindow?seconds:0));
+}
+int wmain(int argc,WCHAR **argv){
+ SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+ WCHAR desktopName[72];wsprintfW(desktopName,L"TinyTrayTest_%u",GetCurrentProcessId());
+ HDESK original=GetThreadDesktop(GetCurrentThreadId());
+ HDESK desktop=CreateDesktopW(desktopName,NULL,NULL,0,GENERIC_ALL,NULL);
+ ASSERT_OK(desktop&&SetThreadDesktop(desktop));
+ startFixture(desktopName);
+ instance=GetModuleHandleW(NULL);
+ WNDCLASSW w={.lpfnWndProc=proc,.lpszClassName=L"TinyTray.Test",.hInstance=instance};
+ ASSERT_OK(RegisterClassW(&w));overlayRegister();
+ host=CreateWindowExW(WS_EX_TOOLWINDOW,w.lpszClassName,L"TinyTray.Test",WS_POPUP,0,0,1,1,NULL,NULL,instance,NULL);
+ ASSERT_OK(host);
+ loadForTest();Config originalConfig=cfg;
+ initSensors();openDisplay();sample();syncTimers();
+ activeFixture=fixture;
+ committed=cfg;
+ ASSERT_OK(RegisterHotKey(NULL,70,cfg.game.modifiers,cfg.game.key));
+ startShortcut();ASSERT_OK(!hud.keyId&&hud.retries>0);
+ ASSERT_OK(UnregisterHotKey(NULL,70));
+ SendMessageW(host,WM_TIMER,TIMER_SHORTCUT,0);
+ ASSERT_OK(matchesKey(&cfg.game)&&!hud.retries);
+ puts("Automatic registration after startup conflict OK");
+ GameOptions alternate=cfg.game;alternate.key=VK_F24;
+ ASSERT_OK(RegisterHotKey(NULL,71,alternate.modifiers,alternate.key));
+ ASSERT_OK(!registerShortcut(&alternate)&&matchesKey(&cfg.game));
+ ASSERT_OK(UnregisterHotKey(NULL,71));
+ ASSERT_OK(registerShortcut(&alternate)&&matchesKey(&alternate));
+ ASSERT_OK(registerShortcut(&cfg.game)&&matchesKey(&cfg.game));
+ ASSERT_OK(RegisterHotKey(NULL,71,alternate.modifiers,alternate.key)&&UnregisterHotKey(NULL,71));
+ puts("Windows shortcut conflict, rollback and change OK");
+ committed=ui.before=originalConfig;cfg.game=alternate;
+ saveSettings();
+ ASSERT_OK(saveFailures==1&&warnings==1&&matchesKey(&originalConfig.game));
+ ASSERT_OK(!memcmp(&committed,&originalConfig,sizeof committed));cfg=originalConfig;
+ puts("Denied profile write leaves previous shortcut and committed profile intact");
+ press();state(TRUE);
+ ASSERT_OK((DWORD)target==child.dwProcessId&&chooseTarget()==child.dwProcessId);
+ printf("Windowed Direct3D, HUD %d x %d. Input-transparent, no activation\n",hud.pixels.w,hud.pixels.h);
+ POINT point;RECT area;GetWindowRect(hud.hwnd,&area);
+ point=(POINT){area.left+8,area.top+8};
+ HWND below=WindowFromPoint(point);
+ printf("WindowFromPoint: %s\n",below==fixture?"Direct3D window":below==hud.hwnd?"overlay":"outside input desktop");
+ ASSERT_OK(below!=hud.hwnd);
+ activeFixture=host;gameEvent(NULL,EVENT_SYSTEM_FOREGROUND,host,0,0,0,0);pump(35);state(FALSE);
+ setTarget(GetCurrentProcessId());data.fps=777;data.generated=888;data.count=12;
+ activeFixture=fixture;gameEvent(NULL,EVENT_SYSTEM_FOREGROUND,fixture,0,0,0,0);pump(35);state(TRUE);
+ ASSERT_OK((DWORD)target==child.dwProcessId&&data.fps!=777&&data.generated!=888&&data.count<2);
+ printf("Frame source restored before first paint after foreground change\n");
+ ShowWindow(fixture,SW_MINIMIZE);pump(40);updateGame(activeFixture,FALSE);state(FALSE);
+ ShowWindow(fixture,SW_RESTORE);pump(40);updateGame(activeFixture,FALSE);state(TRUE);
+ SetWindowPos(fixture,NULL,118,123,748,402,SWP_NOACTIVATE|SWP_NOZORDER);pump(150);state(TRUE);
+ puts("Foreground switch, minimize, restore, move/resize OK");
+ SetWindowLongPtrW(fixture,GWL_STYLE,WS_VISIBLE|WS_POPUP);
+ SetWindowPos(fixture,HWND_TOP,0,0,GetSystemMetrics(SM_CXSCREEN),GetSystemMetrics(SM_CYSCREEN),SWP_FRAMECHANGED|SWP_NOACTIVATE);
+ pump(160);state(TRUE);
+ RECT r;ASSERT_OK(gameClient(fixture,&r));
+ ASSERT_OK(r.left==0&&r.top==0&&r.right==GetSystemMetrics(SM_CXSCREEN)&&r.bottom==GetSystemMetrics(SM_CYSCREEN));
+ for(int j=0;j<6;j++){
+  cfg.game.anchor=j;cfg.game.rows=1+j%2;cfg.game.offsetY=19;
+  refresh();state(TRUE);
+ }
+ cfg=originalConfig;refresh();
+ ASSERT_OK(!memcmp(&cfg,&originalConfig,sizeof cfg));
+ printf("Borderless Direct3D %ld x %ld, HUD %d x %d, all six anchors OK\n",r.right,r.bottom,hud.pixels.w,hud.pixels.h);
+ press();state(FALSE);ASSERT_OK(!hud.hwnd&&!hud.focus&&!hud.move&&!hud.pixels.dc&&!gameWindow);
+ DWORD gdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS),user=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+ for(int j=0;j<30;j++){toggleGame(fixture);state(TRUE);toggleGame(fixture);state(FALSE);}
+ pump(150);
+ ASSERT_OK(GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS)<=gdi+1);
+ ASSERT_OK(GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS)<=user+1);
+ puts("30 toggles without GDI or USER object growth");
+ fflush(stdout);
+ if(argc==2){
+  int sec=bound(_wtoi(argv[1]),1,80);
+  pump(2100);benchmark(sec);
+  press();pump(2100);benchmark(sec);
+ }else press();
+ state(TRUE);graphBench();
+ finishFixture();pump(100);updateGame(fixture,TRUE);
+ ASSERT_OK(!gameWindow&&!hud.hwnd);
+ shutdownOverlay();
+ ASSERT_OK(RegisterHotKey(NULL,71,cfg.game.modifiers,cfg.game.key)&&UnregisterHotKey(NULL,71));
+ KillTimer(host,TIMER_SENSORS);DestroyWindow(host);closeSensors();setTarget(0);
+ SetThreadDesktop(original);CloseDesktop(desktop);
+ puts("Window exit and hotkey release OK");
+ return 0;
+}

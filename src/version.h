@@ -1,0 +1,2 @@
+#define TINY_VERSION_NUMBER 0,1,0,0
+#define TINY_VERSION_TEXT "0.1.0"

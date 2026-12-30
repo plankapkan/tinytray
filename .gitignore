@@ -1,0 +1,22 @@
+# Local toolchains, private backups, tests and runtime profiles
+/.tools/
+/.local/
+/.build/
+/.ux/
+/previews/
+/previous-builds/
+/zig-cache/
+/.zig-cache/
+*.tinytray
+*.exe
+*.dll
+*.pdb
+*.res
+*.obj
+*.o
+*.log
+*.zip
+/.vs/
+/.vscode/
+Thumbs.db
+Desktop.ini
