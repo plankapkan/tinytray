@@ -77,7 +77,7 @@ int wmain(int argc,WCHAR **argv){
  }
  ui.width=windowWidth(3440,110);ui.scale=110;
  for(int i=0;i<PG_COUNT;i++){
-  if(i==PG_ICONS){cfg.tray.enabled=1;cfg.tray.selected|=TI_BIT(TI_GPU)|TI_BIT(TI_RAM);ui.before=cfg;}
+  if(i==PG_ICONS){cfg.tray.enabled=1;cfg.tray.selected|=TI_BIT(TI_GPU)|TI_BIT(TI_RAM);cfg.tray.units=cfg.tray.selected;ui.before=cfg;}
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;

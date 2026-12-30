@@ -9,6 +9,7 @@ typedef struct {
  WCHAR digits[8],detail[64];
  COLORREF color;
  int value;
+ IconUnit unit;
 } IconReading;
 static int metricValue(int i,const Metrics *m){
  switch(i){
@@ -45,13 +46,14 @@ static IconReading iconReading(int i,const Metrics *m){
   else if(i==TI_CPU_TEMP&&sensor.state==RYZEN_NEEDS_ADMIN)missing=L"Нужны права администратора";
   lstrcpyW(r.detail,missing);return r;
  }
+ r.unit=activeUnit(i);
  if(i==TI_CPU_TEMP||i==TI_GPU_TEMP){
   if(cfg.show[O_FAHRENHEIT])value=MulDiv(value,9,5)+32;
   wsprintfW(r.detail,L"%d °%s",value,cfg.show[O_FAHRENHEIT]?L"F":L"C");
  }else if(i==TI_CLOCK){
   int tenth=(value+5)/10;
   wsprintfW(r.digits,L"%d.%d",min(99,tenth/10),tenth%10);
-  wsprintfW(r.detail,L"%d.%02d ГГц",value/100,value%100);
+  wsprintfW(r.detail,L"%d.%02d %s",value/100,value%100,unitNames[metricUnit(i)].text);
   return r;
  }else if(i==TI_RAM||i==TI_VRAM){
   int used=i==TI_RAM?m->ram:m->vram,total=i==TI_RAM?m->ramTotal:m->vramTotal;
@@ -66,6 +68,7 @@ static IconReading iconReading(int i,const Metrics *m){
 typedef struct {
  BOOL active;
  int size;
+ IconUnit unit;
  COLORREF color;
  WCHAR digits[8],tip[128];
  NumberFont font;
@@ -103,12 +106,12 @@ static BOOL syncMetric(int i,BOOL show,int size){
  wsprintfW(entry.szTip,L"%s  ·  %s\nTinyTray",metricNames[i],value.detail);
  const IconStyle *style=&cfg.tray.style[i];
  BOOL imageChanged=!old->active||old->size!=size||old->color!=value.color||
-                   lstrcmpW(value.digits,old->digits)||!sameMark(style,&old->style)||
+                   old->unit!=value.unit||lstrcmpW(value.digits,old->digits)||!sameMark(style,&old->style)||
                    !sameNumberFont(&cfg.tray.font,&old->font);
  if(!imageChanged&&!lstrcmpW(entry.szTip,old->tip))return TRUE;
  entry.uFlags=NIF_TIP|NIF_MESSAGE;entry.uCallbackMessage=TRAY_EVENT;
  if(imageChanged){
-  entry.hIcon=numberIcon(size,value.digits,value.color,style);
+  entry.hIcon=numberIcon(size,value.digits,value.color,style,value.unit);
   if(!entry.hIcon)return old->active;
   entry.uFlags|=NIF_ICON;
  }
@@ -118,7 +121,7 @@ static BOOL syncMetric(int i,BOOL show,int size){
  if(entry.hIcon)DestroyIcon(entry.hIcon);
  old->active=ok;
  if(ok){
-  old->size=size;old->color=value.color;old->style=*style;old->font=cfg.tray.font;
+  old->size=size;old->unit=value.unit;old->color=value.color;old->style=*style;old->font=cfg.tray.font;
   lstrcpyW(old->digits,value.digits);lstrcpyW(old->tip,entry.szTip);
  }
  return ok;

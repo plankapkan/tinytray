@@ -34,12 +34,20 @@ static BOOL handleIconAction(int id){
  }else if(id==A_ICON_VIEW||id==A_ICON_VIEW+1){
   ui.iconFonts=id==A_ICON_VIEW+1;
   if(ui.iconFonts){initFamilies();selectCurrentFace();}
- }else if(id==A_NUM_RESET){
-  t->font=defaultNumberFont();selectCurrentFace();
+ }else if(id==A_NUM_WINDOWS||id==A_NUM_RESET){
+  NumberFont old=t->font;
+  t->font=defaultNumberFont();
+  if(id==A_NUM_WINDOWS){t->font.percent=old.percent;t->font.outline=old.outline;}
+  selectCurrentFace();
  }else if(id==A_NUM_OUTLINE)t->font.outline^=1;
  else if(id>=A_NUM_WEIGHT&&id<A_NUM_WEIGHT+COUNT(weights))t->font.weight=weights[id-A_NUM_WEIGHT];
  else if(id>=A_MARK&&id<A_MARK+MARK_COUNT)style->mark=id-A_MARK;
  else if(id==A_MARK_COLOR)colorDialog(&style->marker);
+ else if(id==A_ICON_UNIT)t->units^=TI_BIT(ui.iconIndex);
+ else if((id==A_TEMP_UNIT||id==A_TEMP_UNIT+1)&&(TI_TEMPS&TI_BIT(ui.iconIndex))){
+  if(id==A_TEMP_UNIT)t->compactTemps&=~TI_BIT(ui.iconIndex);
+  else t->compactTemps|=TI_BIT(ui.iconIndex);
+ }
  else if(id>=A_ICON_PICK&&id<A_ICON_PICK+TI_COUNT)ui.iconIndex=id-A_ICON_PICK;
  else if(id>=A_ICON_TOGGLE&&id<A_ICON_TOGGLE+TI_COUNT){
   ui.iconIndex=id-A_ICON_TOGGLE;
@@ -67,9 +75,9 @@ static void makeIconSamples(void){
   IconReading *old=&ui.readings[i];
   Surface *s=&ui.numbers[i];
   const IconStyle *style=&cfg.tray.style[i];
-  if(s->w!=side||lstrcmpW(old->digits,next.digits)||old->color!=next.color||
+  if(s->w!=side||lstrcmpW(old->digits,next.digits)||old->color!=next.color||old->unit!=next.unit||
      newFont||!sameMark(&ui.iconCache.style[i],style))
-   if(!numberPixels(s,side,next.digits,next.color,style))dropSurface(s);
+   if(!numberPixels(s,side,next.digits,next.color,style,next.unit))dropSurface(s);
   *old=next;
  }
  ui.iconCache=cfg.tray;
@@ -140,7 +148,7 @@ static void fontExamples(int x,int y,int w){
   int i=metrics[j];
   const IconStyle *style=&cfg.tray.style[i];
   COLORREF ink=readingColor(style,&m,_wtoi(examples[j]));
-  if(!numberPixels(&out,side,examples[j],ink,style))continue;
+  if(!numberPixels(&out,side,examples[j],ink,style,activeUnit(i)))continue;
   for(int k=0;k<2;k++){
    int left=x+k*(half+12)+10+(2*j+1)*(half-20)/(2*count);
    blendSample(&out,sc(left)-side/2,sc(y+30)-side/2,side,side);
@@ -163,9 +171,43 @@ static void pageNumberFont(void){
  rule(x,464,w);
  section(x,483,w,L"Образцы в масштабе 1:1");
  fontExamples(x,522,w);
- button(A_NUM_RESET,x,604,208,38,L"Сбросить вид цифр",FALSE);
+ button(A_NUM_WINDOWS,x,604,180,38,L"Шрифт Windows",FALSE);
+ if(font->percent!=100||!font->outline)
+  button(A_NUM_RESET,x+w-208,604,208,38,L"Сбросить вид цифр",FALSE);
+ else txt(U_SMALL,x+194,604,w-194,38,UI_SUB,NUMBER_SYSTEM_FACE,DT_LEFT);
  hint(UI_X,654,UI_COL,46,L"Крутите колесо мыши, нажимайте ↑ и ↓ или введите название.");
  hint(x,654,w,46,L"Шрифт строки можно изменить в разделе «Оформление».");
+}
+static void unitSwitch(int i,int x,int y,int w){
+ const IconStyle *style=&cfg.tray.style[i];
+ IconUnit unit=activeUnit(i);
+ if(isHot(A_ICON_UNIT))box(x-7,y,w+14,58,8,UI_CARD);
+ BOOL temperature=(TI_TEMPS&TI_BIT(i))&&unit;
+ hit(A_ICON_UNIT,x-7,y,w+14,58);
+ WCHAR label[64];wsprintfW(label,L"Единица измерения  ·  %s",unitNames[preferredUnit(i)].text);
+ int width=temperature?w-320:w-212;
+ txt(U_TEXT,x,y+1,width,27,UI_FG,temperature?L"Единица измерения":label,DT_LEFT);
+ txt(U_SMALL,x,y+27,width,26,UI_SUB,L"Справа от числа, вверху",DT_LEFT);
+ if(temperature){
+  const WCHAR *modes[]={unitNames[metricUnit(i)].text,L"°"};
+  segments(A_TEMP_UNIT,x+w-152,y+10,94,38,modes,2,unit==IU_DEGREE);
+ }
+ int sampleX=x+w-(temperature?189:81);
+ txt(U_SMALL,sampleX-129,y,100,58,UI_SUB,L"Образец 1:1",DT_RIGHT);
+ // This sample is also available for an idle game or a missing sensor.
+ Metrics m=example(TRUE);
+ int value=metricValue(i,&m);
+ IconReading sample=iconReading(i,&m);
+ if(i==TI_FPS||i==TI_GENERATED){
+  value=i==TI_FPS?144:288;
+  wsprintfW(sample.digits,L"%d",value);
+ }
+ int size=bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX);
+ Surface stamp={0};
+ if(numberPixels(&stamp,size,sample.digits,readingColor(style,&m,value),style,unit))
+  blendSample(&stamp,sc(sampleX)-size/2,sc(y+29)-size/2,size,size);
+ dropSurface(&stamp);
+ sw(A_ICON_UNIT,x+w-36,y+19,unit!=IU_NONE);
 }
 static void pageIcons(void){
  TrayOptions *t=&cfg.tray;
@@ -236,7 +278,8 @@ static void pageIcons(void){
  }
  const WCHAR *positions[]={L"Нет",L"Сверху",L"Снизу",L"•  Слева",L"Справа  •"};
  segments(A_MARK,x,582,w,39,positions,COUNT(positions),s->mark);
- hint(x,637,w,55,L"У каждого значка своя метка. Её цвет остаётся прежним при любой температуре.");
+ rule(x,634,w);
+ unitSwitch(i,x,638,w);
  drawIconValues();
  hint(UI_X,667,UI_COL+32,30,t->appIcon?
   L"Чтобы видеть значок у часов, перетащите его из меню под стрелкой.":

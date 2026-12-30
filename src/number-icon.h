@@ -1,6 +1,7 @@
 // An antialiased digit atlas is built lazily. Small icons change often, so
 // keep coverage bytes, never per-reading fonts, HICONs or device contexts.
 #define NUMBER_MAX 64
+#include "icon-units.h"
 typedef struct {int width;BYTE pixels[64*64];} NumberGlyph;
 static NumberGlyph numberGlyphs[13];
 static NumberFont atlasFont;
@@ -13,6 +14,12 @@ static BOOL buildAtlas(PCWSTR face,int weight){
  HFONT font=makeFont(face,68,weight);
  if(!font){dropSurface(&mask);return FALSE;}
  HGDIOBJ old=SelectObject(mask.dc,font);
+ if(!lstrcmpiW(face,NUMBER_SYSTEM_FACE)){
+  WCHAR actual[LF_FACESIZE]={0};
+  if(!GetTextFaceW(mask.dc,COUNT(actual),actual)||lstrcmpiW(face,actual)){
+   SelectObject(mask.dc,old);DeleteObject(font);dropSurface(&mask);return FALSE;
+  }
+ }
  SetTextColor(mask.dc,RGB(255,255,255));
  PatBlt(mask.dc,0,0,mask.w,HEIGHT,BLACKNESS);
  int top=HEIGHT,bottom=0,left[COUNT(numberGlyphs)],wide=0;
@@ -52,8 +59,8 @@ static BOOL makeDigits(void){
  const NumberFont *font=&cfg.tray.font;
  if(glyphHeight&&atlasFont.weight==font->weight&&!lstrcmpW(atlasFont.face,font->face))return TRUE;
  glyphHeight=0;
- if(!buildAtlas(font->face,font->weight)&&!buildAtlas(L"Arial",700))return FALSE;
- atlasFont=*font;
+ if(!buildAtlas(font->face,font->weight)&&!buildAtlas(L"Segoe UI",font->weight))return FALSE;
+ resetUnitMasks();atlasFont=*font;
  return TRUE;
 }
 static BOOL sameNumberFont(const NumberFont *a,const NumberFont *b){
@@ -68,9 +75,9 @@ static int numberGlyph(WCHAR c){
 }
 // Average subpixel coverage in the destination pixel. A thin contrasting
 // outline keeps the same foreground color readable on light and dark trays.
-static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const IconStyle *style){
+static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const IconStyle *style,IconUnit unit){
  int n=lstrlenW(label);
- if(size<12||size>NUMBER_MAX||n<1||n>4||!makeDigits()||!surface(out,size,size))return FALSE;
+ if(size<12||size>NUMBER_MAX||n<1||n>4||(unsigned)unit>=IU_COUNT||!makeDigits()||!surface(out,size,size))return FALSE;
  BYTE coverage[NUMBER_MAX*NUMBER_MAX]={0};
  int width=0,space=5;
  for(int j=0;j<n;j++)width+=numberGlyphs[numberGlyph(label[j])].width+(j?space:0);
@@ -82,6 +89,21 @@ static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const
  int margin=n==3&&label[1]!='.'?max(2,size/8):max(1,size/10);
  int h=max(1,MulDiv(size-band-2*margin,percent,100));
  int xStart=(size-w)/2,yStart=(size-band-h)/2+(mark==MARK_TOP?band:0);
+ if(unit!=IU_NONE&&label[0]!=L'-'){
+  SIZE tag=unitSize(unit,size,percent);
+  // One horizontal run, with a raised suffix after the final digit. Keep
+  // a clear column between their ink bounds, even at the smallest tray DPI.
+  int inset=size/32,gap=max(1,size/24);
+  int top=inset+(mark==MARK_TOP?band+gap:0);
+  int bottom=size-inset-(mark&&mark!=MARK_TOP?band+gap:0);
+  int rise=max(1,tag.cy/2);
+  w=min(w,size-2*inset-gap-tag.cx);
+  int cap=n<=1?h:MulDiv(w,15,n*5);
+  h=min(h,min(bottom-top-rise,max(tag.cy+1,cap)));
+  xStart=(size-w-gap-tag.cx)/2;
+  yStart=top+rise+(bottom-top-h-rise)/2;
+  drawUnit(coverage,size,xStart+w+gap,yStart-rise,unit,tag);
+ }
  int advance=0;
  for(int j=0;j<n;j++){
   const NumberGlyph *g=&numberGlyphs[numberGlyph(label[j])];
@@ -99,6 +121,15 @@ static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const
    coverage[i]=(BYTE)min(255,coverage[i]+(sum+8)/16);
   }
   advance+=g->width+space;
+ }
+ // In a narrow cell the stem can cover only a fraction of a device
+ // pixel. Raise partial coverage without expanding the glyph bounds.
+ if(unit&&n>=2&&w<6*n){
+  int boost=min(256,(6*n-w)*36);
+  for(int y=yStart;y<yStart+h;y++)for(int x=xStart;x<xStart+w;x++){
+   BYTE *a=&coverage[y*size+x];
+   *a+=(BYTE)((*a*(255-*a)*boost+32768)>>16);
+  }
  }
  int r=GetRValue(color),g=GetGValue(color),b=GetBValue(color);
  BOOL light=(r*3+g*6+b)<1100;
@@ -122,9 +153,9 @@ static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const
  }
  return TRUE;
 }
-static HICON numberIcon(int size,PCWSTR text,COLORREF color,const IconStyle *style){
+static HICON numberIcon(int size,PCWSTR text,COLORREF color,const IconStyle *style,IconUnit unit){
  Surface pixels={0};
- if(!numberPixels(&pixels,size,text,color,style))return NULL;
+ if(!numberPixels(&pixels,size,text,color,style,unit))return NULL;
  BYTE transparent[NUMBER_MAX*NUMBER_MAX/8]={0};
  int stride=((size+15)/16)*2;
  for(int y=0;y<size;y++)for(int x=0;x<size;x++)

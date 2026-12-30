@@ -46,16 +46,20 @@ typedef struct {
  unsigned selected;
  IconStyle style[TI_COUNT];
  NumberFont font;
+ unsigned units,compactTemps;
 } TrayOptions;
 static BOOL percentMetric(int i){return i>=TI_CPU&&i<=TI_PEAK;}
 static int maxThreshold(int i,int mode){
  return mode==TINT_USAGE&&i!=TI_CPU&&i!=TI_PEAK?100:120;
 }
+// GDI exposes the optical sizes as distinct families. The unsuffixed
+// variable-family name can silently fall back to another font.
+#define NUMBER_SYSTEM_FACE L"Segoe UI Variable Small"
 static NumberFont defaultNumberFont(void){
- return (NumberFont){L"Arial",700,100,1};
+ return (NumberFont){NUMBER_SYSTEM_FACE,FW_NORMAL,100,1};
 }
 static TrayOptions trayDefaults(void){
- TrayOptions t={.panel=1,.appIcon=1,.selected=TI_TEMPS};
+ TrayOptions t={.panel=1,.appIcon=1,.selected=TI_TEMPS,.compactTemps=TI_TEMPS};
  t.font=defaultNumberFont();
  const COLORREF colors[TI_COUNT]={
   RGB(142,237,182),RGB(123,209,255),RGB(252,214,124),RGB(133,233,163),RGB(209,171,255),
@@ -94,7 +98,9 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x54540008u
+#define CONFIG_VERSION 0x54540009u
+#define V8_SIZE offsetof(Config,tray.units)
+_Static_assert(V8_SIZE==1436,"v8 profile compatibility");
 #define V7_SIZE offsetof(Config,tray)
 _Static_assert(V7_SIZE==984,"v7 profile compatibility");
 #define V6_SIZE offsetof(Config,game)
@@ -137,7 +143,7 @@ static BOOL valid(const Config *p){
  }
  if(seen!=15)return FALSE;
  if((unsigned)p->tray.panel>1||(unsigned)p->tray.enabled>1||(unsigned)p->tray.appIcon>1||
-    p->tray.selected>=TI_BIT(TI_COUNT)||(p->tray.enabled&&!p->tray.selected))return FALSE;
+    (p->tray.compactTemps&~TI_TEMPS)||(p->tray.selected|p->tray.units)>=TI_BIT(TI_COUNT)||(p->tray.enabled&&!p->tray.selected))return FALSE;
  const NumberFont *font=&p->tray.font;
  if(!font->face[0]||font->face[LF_FACESIZE-1]||font->percent<70||font->percent>100||
     (unsigned)font->outline>1||(font->weight!=400&&font->weight!=600&&font->weight!=700&&font->weight!=900))return FALSE;
@@ -177,6 +183,9 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
   c->version=CONFIG_VERSION;
  }else if(n==V7_SIZE&&c->version==0x54540007u){
   c->version=CONFIG_VERSION;
+ }else if(n==V8_SIZE&&c->version==0x54540008u){
+  c->version=CONFIG_VERSION;
+  c->tray.units=0;c->tray.compactTemps=TI_TEMPS;
  }else if(n!=sizeof(*c))return FALSE;
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
  if(n<=V7_SIZE)c->tray=trayDefaults();

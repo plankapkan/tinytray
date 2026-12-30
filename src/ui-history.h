@@ -8,15 +8,18 @@ static BOOL readHistory(void){
  StyleHistory h={0};
  LSTATUS rc=RegGetValueW(HKEY_CURRENT_USER,regPath,historyName,RRF_RT_REG_BINARY,NULL,&h,&n);
  if(rc==ERROR_FILE_NOT_FOUND||rc==ERROR_PATH_NOT_FOUND){ui.history=(StyleHistory){0};return TRUE;}
- // Earlier releases stored each timestamp followed by the 984-byte profile.
- if(rc==ERROR_SUCCESS&&n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)&&
+ // Each release saves a fixed array of timestamp/profile pairs. Decode
+ // the old stride before expanding the entries into the current structure.
+ DWORD size=n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)?V7_SIZE:
+            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V8_SIZE)?V8_SIZE:0;
+ if(rc==ERROR_SUCCESS&&size&&
     h.count>=0&&h.count<=HISTORY_COUNT){
   StyleHistory expanded={.count=h.count};
   for(int i=0;i<h.count;i++){
-   const BYTE *entry=(const BYTE*)&h+sizeof(int)+i*(sizeof(FILETIME)+V7_SIZE);
+   const BYTE *entry=(const BYTE*)&h+sizeof(int)+i*(sizeof(FILETIME)+size);
    memcpy(&expanded.items[i].time,entry,sizeof(FILETIME));
-   memcpy(&expanded.items[i].config,entry+sizeof(FILETIME),V7_SIZE);
-   if(!decodeConfig(&expanded.items[i].config,V7_SIZE,FALSE))rc=ERROR_INVALID_DATA;
+   memcpy(&expanded.items[i].config,entry+sizeof(FILETIME),size);
+   if(!decodeConfig(&expanded.items[i].config,size,FALSE))rc=ERROR_INVALID_DATA;
   }
   h=expanded;n=sizeof h;
  }
