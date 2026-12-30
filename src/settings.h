@@ -1,121 +1,16 @@
 #include "ui-base.h"
 #include "ui-fonts.h"
+#include "ui-history.h"
+#include "ui-preview.h"
 #include "ui-pages.h"
-#define PREVIEW_HEIGHT 127
-static void drawPreview(void){
- box(0,0,UI_W,PREVIEW_HEIGHT,0,UI_PANEL);
- lineText(U_MED,27,15,144,UI_FG,L"Предпросмотр");
- const WCHAR *targets[]={L"Панель задач",L"В игре"};
- segments(A_PREVIEW,177,9,248,36,targets,2,previewInGame());
- const WCHAR *modes[]={L"Сейчас",L"Образец",L"С генерацией"};
- segments(A_DEMO,UI_W-391,9,365,36,modes,3,ui.demo);
- int px=25,py=53,pw=UI_W-50,ph=60;
- outline(px,py,pw,ph,7,UI_EDGE,RGB(39,44,52));
- // The preview has a fine checker so that zero background opacity is visible.
- if(ui.page==PG_LOOK||ui.page==PG_COLOR||previewInGame()){
-  for(int j=0;j<5;j++)for(int k=j%2;k<92;k+=2)
-   box(px+3+k*12,py+2+j*11,12,11,0,RGB(51,58,68));
- }
- Metrics model;if(ui.demo)model=example(ui.demo==2);
- const Metrics *metrics=ui.demo?&model:&data;
- BOOL visible=previewInGame()?
-  prepareGame(metrics,&ui.preview,max(96,GetSystemMetrics(SM_CXSCREEN)-(cfg.game.anchor%3==1?0:cfg.game.offsetX)),220):
-  prepare(metrics,&ui.preview,slot());
- if(!visible){
-  txt(U_TEXT,px,py,pw,ph,UI_SUB,ui.demo?L"Выберите хотя бы один показатель.":L"Пока нет данных. Выберите «Образец», чтобы настроить оформление.",DT_CENTER);
- }else{
-  int maxW=sc(pw-20),maxH=sc(ph-6),a=ui.preview.w,b=ui.preview.h;
-  if(a>maxW){b=MulDiv(b,maxW,a);a=maxW;}
-  if(b>maxH){a=MulDiv(a,maxH,b);b=maxH;}
-  int x=sc(px)+(sc(pw)-a)/2,y=sc(py)+(sc(ph)-b)/2;
-  int point=SaveDC(ui.dc);SetMapMode(ui.dc,MM_TEXT);
-  BLENDFUNCTION bf={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
-  const Surface *image=&ui.preview;
-  if((a<image->w||b<image->h)&&scaleSurface(&ui.scaled,image,a,b))image=&ui.scaled;
-  AlphaBlend(ui.dc,x,y,a,b,image->dc,0,0,image->w,image->h,bf);RestoreDC(ui.dc,point);
-  WCHAR status[140];wsprintfW(status,L"%d × %d пкс   ·   %s",ui.preview.w,ui.preview.h,ui.demo?L"Пример данных":L"Текущие показания");
-  lineText(U_SMALL,446,15,312,UI_SUB,status);
- }
- rule(0,PREVIEW_HEIGHT-1,UI_W);
+#include "ui-window.h"
+#define TIMER_TRAY_SAMPLE 20
+static void endTraySample(void){
+ if(!traySample)return;
+ traySample=FALSE;
+ if(settings)KillTimer(settings,TIMER_TRAY_SAMPLE);
+ invalidateUI();postRefresh();
 }
-static void navigation(void){
- box(0,PREVIEW_HEIGHT,231,UI_BOTTOM-PREVIEW_HEIGHT,0,UI_PANEL);
- box(231,PREVIEW_HEIGHT,1,UI_BOTTOM-PREVIEW_HEIGHT,0,UI_EDGE);
- const int order[]={PG_METERS,PG_GAME,PG_PLACE,PG_LOOK,PG_FONTS,PG_COLOR,PG_PLOTS,PG_INPUT,PG_PROFILES};
- int y=137;
- for(int k=0;k<COUNT(order);k++){
-  int i=order[k],id=A_TAB+i,h=i==PG_GAME?58:38;
-  BOOL selected=ui.page==i;
-  if(selected||isHot(id))box(13,y,205,h,7,selected?UI_ACCENT:UI_CARD);
-  txt(U_ICON,22,y,28,h,selected?UI_LIME:UI_SUB,pageIcons[i],DT_CENTER);
-  txt(selected?U_MED:U_TEXT,58,y+(i==PG_GAME?6:0),i==PG_GAME?128:151,i==PG_GAME?23:h,
-      selected?UI_LIME:UI_FG,pages[i],DT_LEFT);
-  hit(id,13,y,i==PG_GAME?168:205,h);
-  if(i==PG_GAME){
-   WCHAR key[72];shortcutName(key,cfg.game.modifiers,cfg.game.key);
-   BOOL conflict=hud.keyError&&!matchesKey(&cfg.game)&&cfg.game.key==ui.before.game.key&&
-                 cfg.game.modifiers==ui.before.game.modifiers;
-   txt(U_SMALL,58,y+29,122,22,conflict&&cfg.game.enabled?UI_WARN:UI_SUB,
-       !cfg.game.enabled?L"Выключен":conflict?L"Клавиша занята":key,DT_LEFT);
-   if(isHot(A_QUICK_BIND))box(182,y+13,32,32,6,UI_HOVER);
-   txt(U_ICON,181,y,35,h,isHot(A_QUICK_BIND)?UI_FG:UI_LIME,L"\uE70F",DT_CENTER);
-   hit(A_QUICK_BIND,181,y,37,h);
-  }
-  y+=h+2;
- }
- rule(21,523,189);
- lineText(U_SM_BOLD,22,530,186,UI_SUB,L"Панель задач");
- const WCHAR *places[]={L"У «Пуска»",L"У часов"};
- segments(A_QUICK_LEFT,16,557,199,37,places,2,cfg.side);
- if(isHot(A_QUICK_CLEAR))box(15,599,201,35,6,UI_LIFT);
- txt(U_TEXT,22,599,151,35,UI_FG,L"Прозрачный фон",DT_LEFT);
- sw(A_QUICK_CLEAR,174,607,!cfg.opacity);hit(A_QUICK_CLEAR,15,599,201,35);
-}
-static void drawFocus(void){
- if(ui.keyboard&&ui.focus){
-  Hit a=which(ui.focus);
-  if(a.id&&(!ui.previewOnly||a.y<PREVIEW_HEIGHT)){
-   RECT rc={a.x,a.y,a.x+a.w,a.y+a.h};SetTextColor(ui.dc,UI_FG);DrawFocusRect(ui.dc,&rc);
-  }
- }
-}
-static void drawSettingsPart(BOOL previewOnly){
- int w=sc(UI_W),h=sc(UI_H);
- if(previewOnly&&(!ui.buffer.dc||ui.buffer.w!=w||ui.buffer.h!=h))previewOnly=FALSE;
- if(!surface(&ui.buffer,w,h))return;
- ui.dc=ui.buffer.dc;
- ui.previewOnly=previewOnly;
- if(!previewOnly)ui.count=0;
- int saved=SaveDC(ui.dc);
- SetMapMode(ui.dc,MM_ANISOTROPIC);SetWindowExtEx(ui.dc,UI_W,UI_H,NULL);SetViewportExtEx(ui.dc,w,h,NULL);
- drawPreview();
- if(previewOnly){
-  drawFocus();RestoreDC(ui.dc,saved);ui.previewOnly=FALSE;return;
- }
- box(231,PREVIEW_HEIGHT,UI_W-231,UI_BOTTOM-PREVIEW_HEIGHT,0,UI_BG);
- navigation();
- switch(ui.page){
- case PG_METERS:pageMeters();break;case PG_FONTS:pageFonts();break;case PG_LOOK:pageLook();break;
- case PG_COLOR:pageColor();break;case PG_PLOTS:pagePlots();break;
- case PG_PLACE:pagePlace();break;case PG_INPUT:pageInput();break;case PG_PROFILES:pageProfiles();break;case PG_GAME:pageGame();break;
- }
- box(0,UI_BOTTOM,UI_W,UI_H-UI_BOTTOM,0,UI_PANEL);rule(0,UI_BOTTOM,UI_W);
- button(A_EXPORT,25,UI_BOTTOM+16,164,39,L"Экспорт профиля…",FALSE);
- button(A_LOAD,199,UI_BOTTOM+16,164,39,L"Импорт профиля…",FALSE);
- BOOL changed=memcmp(&cfg,&ui.before,sizeof cfg)!=0;
- if(ui.notice[0]){
-  RECT r={381,UI_BOTTOM+10,841,UI_BOTTOM+61};
-  HGDIOBJ old=SelectObject(ui.dc,ui.fonts[U_SMALL]);SetTextColor(ui.dc,UI_LIME);
-  RECT bounds=r;DrawTextW(ui.dc,ui.notice,-1,&bounds,DT_LEFT|DT_WORDBREAK|DT_CALCRECT|DT_NOPREFIX);
-  r.top+=max(0,(r.bottom-bounds.bottom)/2);
-  DrawTextW(ui.dc,ui.notice,-1,&r,DT_LEFT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(ui.dc,old);
- }else lineText(U_SMALL,381,UI_BOTTOM+23,460,changed?UI_LIME:UI_SUB,
-  changed?L"Изменения ещё не сохранены.":L"Esc — отмена    ·    Tab — переход    ·    ← → — настройка");
- button(A_CANCEL,UI_W-302,UI_BOTTOM+16,122,39,L"Отмена",FALSE);
- button(A_SAVE,UI_W-167,UI_BOTTOM+16,141,39,L"Сохранить",TRUE);
- drawFocus();RestoreDC(ui.dc,saved);
-}
-static void drawSettings(void){drawSettingsPart(FALSE);}
 static int popup(int id,const WCHAR **items,int count,int selected){
  Hit a=which(id);POINT p={sc(a.x),sc(a.y+a.h)};ClientToScreen(settings,&p);
  HMENU menu=CreatePopupMenu();
@@ -154,10 +49,7 @@ static void profileFile(BOOL write){
   else{
    Config tmp={0};
    ok=GetFileSize(file,NULL)<=sizeof tmp && ReadFile(file,&tmp,sizeof tmp,&n,NULL)&&decodeConfig(&tmp,n,FALSE);
-   if(ok){
-    cfg=cleanProfile(&tmp);ui.demo=1;
-    if(ui.page==PG_FONTS){ui.fontScope=lstrcmpiW(cfg.face,cfg.titleFace)?2:0;selectCurrentFace();}
-   }
+   if(ok)tryProfile(cleanProfile(&tmp),A_LOAD);
   }
   CloseHandle(file);
  }
@@ -186,15 +78,28 @@ static void shortcutPressed(void){
  }
  if(!menuBusy)toggleGame(active);
 }
-static void saveSettings(void){
+static BOOL validateEdits(void){
  if(!framesWanted()&&!wantedSensors(&cfg)){
-  lstrcpyW(ui.notice,L"Включите хотя бы один показатель или скройте строку через меню.");return;
+  lstrcpyW(ui.notice,L"Включите хотя бы один показатель или скройте строку через меню.");return FALSE;
  }
  if(!registerShortcut(&cfg.game)){
   ui.page=PG_GAME;ui.previewTarget=2;
   lstrcpyW(ui.notice,L"Windows не приняла сочетание. Задайте другое или выключите его.");
-  return;
+  return FALSE;
  }
+ return TRUE;
+}
+static void saveWithSensor(void){
+ if(sensor.state!=RYZEN_NEEDS_ADMIN)return;
+ if((ui.trying||memcmp(&cfg,&ui.before,sizeof cfg))&&
+    MessageBoxW(settings,L"Сохранить изменения и перезапустить TinyTray для доступа к датчику Ryzen?",
+      L"TinyTray",MB_OKCANCEL|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDOK)return;
+ if(!validateEdits())return;
+ enableRyzen();
+ if(settings)registerShortcut(&ui.before.game);
+}
+static void saveSettings(void){
+ if(!validateEdits())return;
  if(!applyConfig(TRUE)){
   registerShortcut(&ui.before.game);
   return;
@@ -206,6 +111,8 @@ static void saveSettings(void){
  }
 }
 static void showPage(int page){
+ if(page!=PG_GAME)closeSample();
+ if(page!=PG_PLACE)endTraySample();
  ui.page=page;ui.wheel=ui.wheelTarget=0;
  if(page==PG_GAME)ui.previewTarget=2;
  if(page==PG_PLACE)ui.previewTarget=1;
@@ -217,9 +124,8 @@ static void act(int id){
  if(id!=A_GAME_BIND)ui.recording=FALSE;
  if(id>=A_TAB&&id<A_TAB+PG_COUNT)showPage(id-A_TAB);
  else if(id==A_PREVIEW||id==A_PREVIEW_GAME)ui.previewTarget=id==A_PREVIEW_GAME?2:1;
- else if(id==A_QUICK_BIND){showPage(PG_GAME);ui.recording=TRUE;ui.focus=A_GAME_BIND;}
+ else if(id>=A_SECTION&&id<A_SECTION+PG_COUNT)showPage(id-A_SECTION);
  else if(id==A_GO_INPUT){showPage(PG_INPUT);ui.focus=A_TAB+PG_INPUT;}
- else if(id>=A_DEMO&&id<A_DEMO+3)ui.demo=id-A_DEMO;
  else if(id>=A_FAMILY&&id<A_FAMILY+VISIBLE_FACES)selectFace(ui.fontTop+id-A_FAMILY,FALSE);
  else if(id>=A_SCOPE&&id<A_SCOPE+3){ui.fontScope=id-A_SCOPE;selectCurrentFace();}
  else if(id>=A_TITLEWT&&id<A_TITLEWT+4){cfg.titleWeight=weights[id-A_TITLEWT];cfg.show[O_BOLD]=cfg.titleWeight>=600;}
@@ -240,9 +146,8 @@ static void act(int id){
   CHOOSECOLORW choice={.lStructSize=sizeof choice,.hwndOwner=settings,.rgbResult=cfg.color[id-A_COLOR],
     .lpCustColors=custom,.Flags=CC_RGBINIT|CC_FULLOPEN};
   if(ChooseColorW(&choice))cfg.color[id-A_COLOR]=choice.rgbResult;
- }else if((id>=A_SIDE&&id<A_SIDE+2)||id==A_QUICK_LEFT||id==A_QUICK_RIGHT){
-  int side=id==A_SIDE+1||id==A_QUICK_RIGHT;
-  if(side!=cfg.side){cfg.side=side;cfg.dx=cfg.dy=0;cfg.limit=0;}
+ }else if(id>=A_SIDE&&id<A_SIDE+2){
+  if(cfg.side!=id-A_SIDE){cfg.side=id-A_SIDE;cfg.dx=cfg.dy=0;}
   ui.previewTarget=1;
  }
  else if(id>=A_LINES&&id<A_LINES+3){cfg.lines=id-A_LINES;ui.previewTarget=1;}
@@ -255,33 +160,40 @@ static void act(int id){
   cfg.quality=id-A_SOURCE;if(cfg.quality)cfg.enabled[BLOCK_FPS]=1;
  }else if(id==A_PICKAPP||id==A_TARGET+2)selectApplication(id);
  else if(id==A_TARGET||id==A_TARGET+1)cfg.selection=id-A_TARGET;
- else if(id>=A_PRESET&&id<A_PRESET+3){
-  Config c=preset(id-A_PRESET);
-  c.game=cfg.game;
-  c.side=cfg.side;c.dx=cfg.dx;c.dy=cfg.dy;c.lines=cfg.lines;c.limit=cfg.limit;
-  c.quality=cfg.quality;c.selection=cfg.selection;lstrcpyW(c.application,cfg.application);
-  cfg=c;ui.demo=1;lstrcpyW(ui.notice,L"Профиль выбран. Нажмите «Сохранить», чтобы применить.");
- }else{
+ else if(id>=A_PRESET&&id<A_PRESET+3)tryProfile(styleConfig(id-A_PRESET),id);
+ else if(id>=A_RECALL&&id<A_RECALL+ui.history.count)tryProfile(ui.history.items[id-A_RECALL].config,id);
+ else{
  switch(id){
+ case A_NATIVE:
+  if(ui.page==PG_PLACE){
+   if(traySample)endTraySample();
+   else if(ui.exampleVisible&&settings)traySample=SetTimer(settings,TIMER_TRAY_SAMPLE,10000,NULL)!=0;
+   else lstrcpyW(ui.notice,L"Образец недоступен. Проверьте выбранные показатели.");
+  }else if(ui.sampleWindow)closeSample();
+  else if(!updateSample())lstrcpyW(ui.notice,L"Образец недоступен. Проверьте выбранные показатели.");
+  break;
+ case A_ZERO:cfg.dx=cfg.dy=0;break;
+ case A_GAME_ZERO:cfg.game.offsetX=cfg.game.offsetY=0;break;
+ case A_AUTO:
+  if(cfg.limit){ui.manualWidth=cfg.limit;cfg.limit=0;}
+  else cfg.limit=ui.manualWidth?ui.manualWidth:bound(availableWidth(),96,8192);
+  break;
+ case A_UNDO:undoTrial();break;
+ case A_STYLES:case A_HISTORY:ui.historyMode=id==A_HISTORY;break;
  case A_GAME_ENABLE:cfg.game.enabled^=1;break;
  case A_GAME_BIND:ui.recording=!ui.recording;break;
  case A_GAME_RESET:acceptGameKey(MOD_CONTROL|MOD_SHIFT,VK_F10);break;
  case A_SAVE:saveSettings();break;
  case A_CANCEL:cancelSettings();break;
- case A_RESET:
-  cfg=preset(0);ui.selected=0;ui.demo=1;selectCurrentFace();
-  lstrcpyW(ui.notice,L"Настройки сброшены. «Отмена» вернёт прежние значения.");break;
+ case A_RESET:{
+  Config c=preset(0);c.opacity=0;tryProfile(c,A_RESET);
+  lstrcpyW(ui.notice,L"Исходные настройки в режиме примерки. «Отмена» вернёт ваш профиль.");break;
+ }
  case A_PALETTE:CopyMemory(cfg.color,palette,sizeof palette);break;
  case A_PERIOD:{int i=popup(id,periodNames,COUNT(periodNames),cfg.period);if(i>=0)cfg.period=i;break;}
  case A_EXPORT:profileFile(TRUE);break;
  case A_LOAD:profileFile(FALSE);break;
- case A_QUICK_CLEAR:case A_CLEAR:
-  if(id==A_CLEAR&&previewInGame()){
-   if(cfg.game.opacity){ui.gameBackground=cfg.game.opacity;cfg.game.opacity=0;}
-   else cfg.game.opacity=ui.gameBackground?ui.gameBackground:76;
-  }else{setTransparent(cfg.opacity!=0);ui.previewTarget=1;}
-  break;
- case A_SENSOR:enableRyzen();break;
+ case A_SENSOR:saveWithSensor();break;
  }
  }
  ui.modal=0;ui.hot=0;
@@ -295,7 +207,7 @@ static void slide(Hit a,int x){
  if(!a.slider)return;
  int value=a.lo+MulDiv(bound(x-a.x-7,0,a.w-14),a.hi-a.lo,a.w-14);
  if(a.id==A_BG||a.id==A_GAME_BG)value=100-value;
- if(a.id==A_LIMIT)value=value<280?0:(value+5)/10*10;
+ if(a.id==A_LIMIT&&value!=a.hi)value=bound((value+5)/10*10,a.lo,a.hi);
  if(*a.slider!=value){previewSlider(a.id);*a.slider=value;ui.notice[0]=0;invalidateUI();postRefresh();}
 }
 static BOOL uiKey(MSG *m){
@@ -316,7 +228,12 @@ static BOOL uiKey(MSG *m){
    selectFace(delta?ui.fontIndex+delta:m->wParam==VK_HOME?0:familyCount-1,TRUE);return TRUE;
   }
  }
- if(m->wParam==VK_ESCAPE){cancelSettings();return TRUE;}
+ if(m->wParam==VK_ESCAPE){
+  if(ui.sampleWindow||traySample){endTraySample();closeSample();invalidateUI();}
+  else if(ui.trying)act(A_UNDO);
+  else cancelSettings();
+  return TRUE;
+ }
  if(m->wParam==VK_TAB && ui.count){
   int i=0;while(i<ui.count&&ui.hits[i].id!=ui.focus)i++;
   int next=GetKeyState(VK_SHIFT)<0?-1:1;
@@ -325,8 +242,8 @@ static BOOL uiKey(MSG *m){
   invalidateUI();return TRUE;
  }
  if(m->wParam==VK_RETURN || m->wParam==VK_SPACE){
-  if(m->wParam==VK_RETURN&&(GetKeyState(VK_CONTROL)<0||!ui.keyboard))act(A_SAVE);
-  else if(ui.keyboard)act(ui.focus);
+  if(m->wParam==VK_RETURN&&GetKeyState(VK_CONTROL)<0)act(A_SAVE);
+  else if(ui.keyboard&&which(ui.focus).id)act(ui.focus);
   return TRUE;
  }
  Hit a=which(ui.focus);
@@ -335,7 +252,6 @@ static BOOL uiKey(MSG *m){
   if(GetKeyState(VK_SHIFT)<0)step*=5;
   if(a.id==A_BG||a.id==A_GAME_BG)step=-step;
   int val=*a.slider+(m->wParam==VK_LEFT?-step:step);
-  if(a.id==A_LIMIT && val<280)val=m->wParam==VK_LEFT?0:280;
   previewSlider(a.id);*a.slider=bound(val,a.lo,a.hi);ui.notice[0]=0;invalidateUI();postRefresh();return TRUE;
  }
  return FALSE;
@@ -344,9 +260,15 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  int x=logical(GET_X_LPARAM(l)),y=logical(GET_Y_LPARAM(l));
  switch(msg){
  case WM_ERASEBKGND:return 1;
+ case WM_TIMER:
+  if(w==TIMER_TRAY_SAMPLE){KillTimer(h,TIMER_TRAY_SAMPLE);endTraySample();return 0;}
+  break;
+ case WM_SIZE:
+  if(w==SIZE_MINIMIZED){endTraySample();closeSample();}
+  break;
  case WM_PAINT:{
   PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
-  drawSettingsPart(ps.rcPaint.bottom<=sc(PREVIEW_HEIGHT));
+  drawSettingsPart(ps.rcPaint.top>=sc(ROW_TOP)&&ps.rcPaint.bottom<=sc(ROW_TOP+ROW_H));
   RECT r=ps.rcPaint;
   BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,ui.buffer.dc,r.left,r.top,SRCCOPY);
   EndPaint(h,&ps);return 0;
@@ -369,7 +291,6 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(a.slider){
    int inc=a.id==A_LIMIT?10:(a.id==A_BG||a.id==A_GAME_BG)?-1:1;
    int t=bound(*a.slider+steps*inc,a.lo,a.hi);
-   if(a.id==A_LIMIT && t<280)t=steps>0?280:0;
    previewSlider(a.id);*a.slider=t;ui.notice[0]=0;invalidateUI();postRefresh();
   }
   return 0;
@@ -397,12 +318,13 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  }
  case WM_CAPTURECHANGED:ui.drag=(Hit){0};ui.pressed=0;invalidateUI();return 0;
  case WM_KILLFOCUS:
+  if(ui.sampleWindow){closeSample();invalidateUI();}
   if(ui.recording){ui.recording=FALSE;ui.notice[0]=0;invalidateUI();}
   break;
  case WM_CLOSE:cancelSettings();return 0;
  case WM_DESTROY:
   for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);
-  freeFamilies();dropSurface(&ui.scaled);dropSurface(&ui.preview);dropSurface(&ui.buffer);
+  traySample=FALSE;freeFamilies();dropPreviews();
   settings=NULL;return 0;
  }
  return DefWindowProcW(h,msg,w,l);
@@ -411,18 +333,24 @@ static void uiRegister(void){
  WNDCLASSW wc={.lpfnWndProc=settingsProc,.lpszClassName=UI_CLASS,.hInstance=instance,.hCursor=LoadCursorW(NULL,IDC_ARROW),.hIcon=ni.hIcon};
  RegisterClassW(&wc);
 }
+static int windowWidth(int screen,int scale){
+ int room=MulDiv(screen-64,100,scale);
+ return bound(min(room,254+MulDiv(1350,100,scale)),UI_MIN_W,1480)&~1;
+}
 static void openSettings(void){
  if(settings){ShowWindow(settings,SW_RESTORE);SetForegroundWindow(settings);return;}
  RECT r;SystemParametersInfoW(SPI_GETWORKAREA,0,&r,0);
- int maxScale=min((r.right-r.left-36)*100/UI_W,(r.bottom-r.top-66)*100/UI_H);
+ int maxScale=min((r.right-r.left-36)*100/UI_MIN_W,(r.bottom-r.top-66)*100/UI_H);
  ZeroMemory(&ui,sizeof ui);ui.scale=bound(MulDiv(GetDpiForSystem(),100,96),60,max(60,maxScale));
- ui.before=cfg;ui.demo=0;initUIFonts();
+ // On large displays the reference strip can usually be shown at 1:1.
+ ui.width=windowWidth(r.right-r.left,ui.scale);
+ ui.before=cfg;ui.manualWidth=cfg.limit;showPage(PG_PLACE);initUIFonts();
  DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
  RECT box={0,0,sc(UI_W),sc(UI_H)};AdjustWindowRectExForDpi(&box,style,FALSE,0,GetDpiForSystem());
  int w=box.right-box.left,h=box.bottom-box.top;
  settings=CreateWindowExW(0,UI_CLASS,L"TinyTray   ·   Настройки",style,(r.left+r.right-w)/2,(r.top+r.bottom-h)/2,
   w,h,NULL,NULL,instance,NULL);
- if(!settings)return;
+ if(!settings){for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);return;}
  HMODULE dwm=LoadLibraryExW(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(dwm){
   HRESULT (WINAPI *set)(HWND,DWORD,LPCVOID,DWORD)=(void*)GetProcAddress(dwm,"DwmSetWindowAttribute");
@@ -436,8 +364,7 @@ static void openGameSettings(void){
 static void updateSettings(void){
  if(!settings||IsIconic(settings))return;
  if(ui.page==PG_INPUT){invalidateUI();return;}
- if(!ui.demo){
-  RECT preview={0,0,sc(UI_W),sc(PREVIEW_HEIGHT)};
-  InvalidateRect(settings,&preview,FALSE);
- }
+ if(ui.page==PG_PROFILES)return;
+ RECT preview={0,sc(ROW_TOP),sc(UI_W),sc(ROW_TOP+ROW_H)};
+ InvalidateRect(settings,&preview,FALSE);
 }

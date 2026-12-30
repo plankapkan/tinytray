@@ -1,56 +1,72 @@
 // Native, DPI-scaled settings window. No browser, frameworks or background UI process.
 #define UI_CLASS L"TinyTray.Settings.6"
-#define UI_W 1160
-#define UI_H 712
-#define UI_X 265
-#define UI_R (UI_W-32)
-#define UI_COL 414
-#define UI_Y 226
-#define UI_BOTTOM 641
-#define UI_SECOND 711
-#define UI_LEFTEND 682
-#define UI_LIME RGB(150,223,174)
+#define UI_MIN_W 1160
+#define UI_W (ui.width?ui.width:UI_MIN_W)
+#define UI_H 768
+#define UI_X 34
+#define UI_R (UI_W-UI_X)
+#define UI_COL ((UI_W-2*UI_X-56)/2)
+#define UI_Y 297
+#define UI_BOTTOM 704
+#define UI_SECOND (UI_R-UI_COL)
+#define NAV_H 56
+#define ROW_TOP 69
+#define ROW_H 49
+#define PREVIEW_HEIGHT (ROW_TOP+ROW_H*3+13)
+#define HISTORY_COUNT 5
+#define UI_LIME RGB(148,228,195)
 #define UI_FG RGB(236,239,244)
 #define UI_SUB RGB(160,172,189)
 #define UI_LOW RGB(134,148,166)
-#define UI_BG RGB(23,27,34)
-#define UI_CARD RGB(32,38,47)
+#define UI_BG RGB(22,25,31)
+#define UI_CARD RGB(32,37,45)
 #define UI_EDGE RGB(53,61,73)
 #define UI_ACCENT RGB(43,66,61)
-#define UI_LIFT RGB(53,62,76)
+#define UI_LIFT RGB(53,62,74)
 #define UI_HOVER RGB(62,73,88)
-#define UI_PANEL RGB(28,33,41)
-#define UI_DARK RGB(15,21,28)
+#define UI_PANEL RGB(28,32,39)
+#define UI_DARK RGB(15,18,24)
 #define UI_WARN RGB(238,193,118)
 enum { U_TEXT,U_SMALL,U_MED,U_TITLE,U_MONO,U_ICON,U_BIG,U_SM_BOLD,U_FONTS };
 enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_COUNT };
 enum {
- A_TAB=10,A_DEMO=20,A_PICK=30,A_TOGGLE=40,A_UP=50,A_DOWN=60,A_OPTION=80,A_COLOR=130,
+ A_TAB=10,A_PICK=30,A_TOGGLE=40,A_UP=50,A_DOWN=60,A_OPTION=80,A_COLOR=130,
  A_SIZE=160,A_GAP,A_BG,A_FG,A_PAD,A_SECONDS,A_GWIDTH,A_GHEIGHT,A_THRESH,A_CWIDTH,A_CMAX,
- A_DX,A_DY,A_LIMIT,A_CLEAR,A_SENSOR,A_FONT,A_PALETTE,A_PERIOD,A_PICKAPP,A_LOAD,A_EXPORT,A_RESET,A_SAVE,A_CANCEL,
+ A_DX,A_DY,A_LIMIT,A_AUTO,A_SENSOR,A_PALETTE,A_PERIOD,A_PICKAPP,A_LOAD,A_EXPORT,A_RESET,A_SAVE,A_CANCEL,
  A_SIDE=210,A_LINES=220,A_SOURCE=230,A_TARGET=240,A_PRESET=250,A_TITLEWT=260,A_VALUEWT=270,A_SCOPE=280,A_FONTTRACK=289,A_FAMILY=300,
  A_GAME_ENABLE=320,A_GAME_BIND,A_GAME_RESET,A_GAME_X,A_GAME_Y,A_GAME_SIZE,A_GAME_BG,A_GAME_ROWS=330,A_ANCHOR=340,
- A_PREVIEW=350,A_PREVIEW_GAME,A_QUICK_BIND,A_QUICK_LEFT,A_QUICK_RIGHT,A_QUICK_CLEAR,A_GO_INPUT
+ A_PREVIEW=350,A_PREVIEW_GAME,A_GO_INPUT,A_UNDO,A_STYLES,A_HISTORY,A_NATIVE,A_ZERO,A_GAME_ZERO,
+ A_RECALL=370,A_SECTION=390
 };
 typedef struct {int id,x,y,w,h,lo,hi;int *slider;} Hit;
+typedef struct {FILETIME time; Config config;} RestorePoint;
+typedef struct {int count; RestorePoint items[HISTORY_COUNT];} StyleHistory;
 typedef struct {
- Config before;
- int page,selected,demo,hot,pressed,focus;
- int count,scale,hovered,modal;
+ Config before,personal;
+ StyleHistory history,previousHistory;
+ BOOL trying,historyMode,historyLoaded,historyError,historyWritten;
+ int page,selected,hot,pressed,focus,trial,manualWidth,personalWidth;
+ int count,scale,width,modal;
  BOOL keyboard,recording,previewOnly;
- int previewTarget,wheelTarget,gameBackground;
+ int previewTarget,wheelTarget;
  int fontScope,fontIndex,fontTop,wheel,seekLength;
  ULONGLONG seekTime;
  WCHAR seek[LF_FACESIZE];
  Hit hits[128],drag;
  HFONT fonts[U_FONTS];
  HDC dc;
- Surface buffer,preview,scaled;
+ HWND sampleWindow;
+ Surface buffer,preview,live,generated,scaled,style;
+ BOOL exampleVisible,sampleValid,wasGame;
+ Config sampleConfig;
+ Metrics liveData;
+ RECT bounds;
+ Slot tray,baseTray;
+ int zoom;
  WCHAR notice[150];
 } SettingsState;
 static SettingsState ui;
-static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Внешний вид",L"Цвета",L"Графики",L"Размещение",L"Сбор данных",L"Профили",L"Оверлей в игре"};
-static const WCHAR *pageIcons[]={L"\uE9D9",L"\uE8D2",L"\uE771",L"\uE790",L"\uE9D2",L"\uE7F4",L"\uE950",L"\uE8B7",L"\uE7FC"};
+static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре"};
 static const WCHAR *periodNames[]={L"0,5 секунды",L"1 секунда",L"2 секунды",L"3 секунды",L"5 секунд"};
 static const WCHAR *groupNames[]={L"Кадры в секунду",L"Процессор",L"Видеокарта",L"Оперативная память"};
 static const WCHAR *optionNames[]={
@@ -137,7 +153,7 @@ static void initUIFonts(void){
  }
 }
 static BOOL previewInGame(void){
- return ui.previewTarget?ui.previewTarget==2:ui.page==PG_GAME;
+ return ui.page==PG_GAME||(ui.page!=PG_PLACE&&ui.previewTarget==2);
 }
 static int shownFrameMode(void){
  return cfg.enabled[BLOCK_FPS]?cfg.quality:QUALITY_OFF;
@@ -186,11 +202,10 @@ static void toggle(int idx,int x,int y,int w,int h){
 }
 static void slider(int id,int x,int y,int w,PCWSTR name,int *value,int lo,int hi,PCWSTR unit){
  WCHAR s[80];
- int display=(id==A_BG||id==A_GAME_BG)?100-*value:*value;
- if(id==A_LIMIT && !*value)lstrcpyW(s,L"Авто");
- else wsprintfW(s,L"%d%s",display,unit);
+ int display=bound((id==A_BG||id==A_GAME_BG)?100-*value:*value,lo,hi);
+ wsprintfW(s,L"%d%s",display,unit);
  lineText(U_TEXT,x,y,w-85,UI_FG,name);txt(U_SM_BOLD,x+w-90,y,90,24,UI_LIME,s,DT_RIGHT);
- int pos=x+7+MulDiv(display-lo,w-14,hi-lo);
+ int pos=x+7+MulDiv(display-lo,w-14,max(1,hi-lo));
  box(x+4,y+35,w-8,4,2,UI_LIFT);box(x+4,y+35,pos-x-3,4,2,UI_LIME);
  box(pos-7,y+30,14,14,7,isHot(id)?UI_FG:UI_LIME);
  hit(id,x,y+22,w,30);Hit *a=&ui.hits[ui.count-1];a->slider=value;a->lo=lo;a->hi=hi;
@@ -200,10 +215,6 @@ static void chooser(int id,int x,int y,int w,PCWSTR str){
  txt(U_TEXT,x+13,y,w-46,38,UI_FG,str,DT_LEFT);
  txt(U_ICON,x+w-33,y,26,38,UI_SUB,L"\uE70D",DT_CENTER);
  hit(id,x,y,w,38);
-}
-static void title(PCWSTR sub){
- lineText(U_TITLE,UI_X,151,UI_R-UI_X,UI_FG,pages[ui.page]);
- lineText(U_SMALL,UI_X,183,UI_R-UI_X,UI_SUB,sub);
 }
 static void section(int x,int y,int w,PCWSTR text){lineText(U_MED,x,y,w,UI_FG,text);}
 static void rule(int x,int y,int w){box(x,y,w,1,0,UI_EDGE);}

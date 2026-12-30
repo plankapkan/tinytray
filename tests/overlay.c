@@ -139,6 +139,75 @@ static void benchmark(int seconds){
  fflush(stdout);
  ASSERT_OK(visible==(gameWindow?seconds:0));
 }
+static void clickControl(int id){
+ Hit item=which(id);
+ ASSERT_OK(item.id==id);
+ LPARAM p=MAKELPARAM(sc(item.x+item.w/2),sc(item.y+item.h/2));
+ SendMessageW(settings,WM_LBUTTONDOWN,MK_LBUTTON,p);
+ SendMessageW(settings,WM_LBUTTONUP,0,p);
+ UpdateWindow(settings);
+}
+static void dragToEnd(int id){
+ Hit item=which(id);
+ ASSERT_OK(item.id==id&&item.slider);
+ int y=sc(item.y+item.h/2);
+ LPARAM start=MAKELPARAM(sc(item.x+8),y),end=MAKELPARAM(sc(item.x+item.w-2),y);
+ SendMessageW(settings,WM_LBUTTONDOWN,MK_LBUTTON,start);
+ SendMessageW(settings,WM_MOUSEMOVE,MK_LBUTTON,end);
+ SendMessageW(settings,WM_LBUTTONUP,0,end);
+ UpdateWindow(settings);
+}
+static void checkSamplePosition(void){
+ RECT bounds=previewBounds(),rect;
+ POINT expected=gamePoint(gameArea(bounds),ui.preview.w,ui.preview.h);
+ ASSERT_OK(ui.sampleWindow&&IsWindowVisible(ui.sampleWindow));
+ ASSERT_OK(GetWindowRect(ui.sampleWindow,&rect));
+ ASSERT_OK(rect.left==expected.x&&rect.top==expected.y&&rect.right-rect.left==ui.preview.w&&rect.bottom-rect.top==ui.preview.h);
+ ASSERT_OK(SendMessageW(ui.sampleWindow,WM_NCHITTEST,0,MAKELPARAM(rect.left+2,rect.top+2))==HTTRANSPARENT);
+ ASSERT_OK(GetWindow(ui.sampleWindow,GW_OWNER)==settings);
+}
+static void settingsFlow(void){
+ Config initial=cfg;
+ int writes=saveFailures;
+ uiRegister();openSettings();pump(40);
+ ASSERT_OK(settings&&IsWindowVisible(settings)&&ui.page==PG_PLACE&&which(A_AUTO).id);
+ clickControl(A_NATIVE);ASSERT_OK(traySample);
+ SendMessageW(settings,WM_TIMER,TIMER_TRAY_SAMPLE,0);UpdateWindow(settings);
+ ASSERT_OK(!traySample&&ui.page==PG_PLACE);
+ clickControl(A_SIDE+1);
+ if(cfg.limit)clickControl(A_AUTO);
+ ASSERT_OK(!cfg.limit&&cfg.side&&!which(A_LIMIT).id);
+ clickControl(A_AUTO);ASSERT_OK(cfg.limit>0&&which(A_LIMIT).id);
+ clickControl(A_AUTO);ASSERT_OK(!cfg.limit);
+ clickControl(A_NATIVE);ASSERT_OK(traySample);
+ clickControl(A_TAB+PG_GAME);ASSERT_OK(!traySample);
+ ASSERT_OK(ui.page==PG_GAME&&ui.exampleVisible&&ui.generated.w>0);
+ clickControl(A_NATIVE);checkSamplePosition();
+ for(int i=0;i<6;i++){
+  clickControl(A_ANCHOR+i);ASSERT_OK(cfg.game.anchor==i);checkSamplePosition();
+ }
+ dragToEnd(A_GAME_X);dragToEnd(A_GAME_Y);checkSamplePosition();
+ ASSERT_OK(cfg.game.offsetX==400&&cfg.game.offsetY==400);
+ clickControl(A_GAME_ZERO);checkSamplePosition();
+ ASSERT_OK(!cfg.game.offsetX&&!cfg.game.offsetY);
+ dragToEnd(A_GAME_BG);ASSERT_OK(!cfg.game.opacity&&cfg.opacity==initial.opacity);
+ dragToEnd(A_GAME_SIZE);ASSERT_OK(cfg.game.fontSize==36&&cfg.fontSize==initial.fontSize);
+ checkSamplePosition();
+ HWND sample=ui.sampleWindow;
+ SendMessageW(settings,WM_KILLFOCUS,(WPARAM)fixture,0);UpdateWindow(settings);
+ ASSERT_OK(!ui.sampleWindow&&!IsWindow(sample)&&!gameWindow);
+ clickControl(A_NATIVE);checkSamplePosition();
+ clickControl(A_TAB+PG_PROFILES);ASSERT_OK(!ui.sampleWindow);
+ Config beforeTrial=cfg;
+ clickControl(A_PRESET+1);clickControl(A_PRESET+2);
+ ASSERT_OK(ui.trying&&cfg.fontSize==18);
+ clickControl(A_UNDO);ASSERT_OK(!memcmp(&cfg,&beforeTrial,sizeof cfg));
+ clickControl(A_CANCEL);pump(35);
+ ASSERT_OK(!settings&&!ui.buffer.dc&&!ui.preview.dc&&!ui.live.dc&&!ui.generated.dc&&!ui.style.dc);
+ ASSERT_OK(!memcmp(&cfg,&initial,sizeof cfg)&&saveFailures==writes);
+ ASSERT_OK(matchesKey(&initial.game)&&!gameWindow);
+ puts("Native settings: auto width, real clicks/drags, all 6 full-size positions, focus, profiles, cancel and cleanup OK");
+}
 int wmain(int argc,WCHAR **argv){
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  WCHAR desktopName[72];wsprintfW(desktopName,L"TinyTrayTest_%u",GetCurrentProcessId());
@@ -174,6 +243,7 @@ int wmain(int argc,WCHAR **argv){
  ASSERT_OK(saveFailures==1&&warnings==1&&matchesKey(&originalConfig.game));
  ASSERT_OK(!memcmp(&committed,&originalConfig,sizeof committed));cfg=originalConfig;
  puts("Denied profile write leaves previous shortcut and committed profile intact");
+ settingsFlow();
  press();state(TRUE);
  ASSERT_OK((DWORD)target==child.dwProcessId&&chooseTarget()==child.dwProcessId);
  printf("Windowed Direct3D, HUD %d x %d. Input-transparent, no activation\n",hud.pixels.w,hud.pixels.h);

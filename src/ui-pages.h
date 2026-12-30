@@ -1,5 +1,4 @@
 static void pageMeters(void){
- title(L"Выберите блок слева, чтобы настроить его содержимое. Стрелки меняют порядок в строке.");
  int x=UI_X,y=UI_Y,w=UI_COL;
  section(x,y,w,L"Порядок блоков");
  for(int i=0;i<4;i++){
@@ -9,9 +8,9 @@ static void pageMeters(void){
   box(x+16,top+14,4,34,2,cfg.color[FPS_COLOR+id]);
   lineText(U_MED,x+34,top+8,205,cfg.color[FPS_COLOR+id],groups[id]);
   lineText(U_SMALL,x+34,top+30,215,UI_SUB,groupNames[id]);
-  hit(A_PICK+id,x,top,w-57,62);
+  hit(A_PICK+id,x,top,w-150,62);
   for(int j=0;j<2;j++){
-   int key=(j?A_DOWN:A_UP)+id,pos=x+266+j*35;
+   int key=(j?A_DOWN:A_UP)+id,pos=x+w-148+j*37;
    BOOL enabled=(j?i!=3:i!=0);
    if(enabled && isHot(key))box(pos,top+15,32,32,6,UI_HOVER);
    txt(U_ICON,pos,top+14,32,34,enabled?UI_FG:UI_EDGE,j?L"\uE70D":L"\uE70E",DT_CENTER);
@@ -19,7 +18,7 @@ static void pageMeters(void){
   }
   sw(A_TOGGLE+id,x+w-53,top+21,id==BLOCK_FPS?shownFrameMode()!=QUALITY_OFF:cfg.enabled[id]);hit(A_TOGGLE+id,x+w-61,top,61,62);
  }
- hint(x,y+342,w,50,L"Нажмите на переключатель, чтобы скрыть блок целиком. Его настройки сохранятся.");
+ hint(x,y+342,w,50,L"Выберите блок для настройки. Стрелки меняют порядок, переключатель скрывает блок целиком.");
  x=UI_SECOND;w=UI_R-x;
  int id=ui.selected;
  section(x,y,w,groupNames[id]);
@@ -43,18 +42,12 @@ static void pageMeters(void){
    L"Можно показать занятую и полную память в гигабайтах или оставить только процент загрузки.");
 }
 static void pageLook(void){
- BOOL game=previewInGame();
- title(L"При прозрачности фона 100% видны только показатели. Непрозрачность текста общая для панели задач и игры.");
  int x=UI_X,w=UI_COL,y=UI_Y;
- section(x,y,w,game?L"Фон в игре":L"Фон на панели задач");
- if(isHot(A_CLEAR))box(x-7,y+31,w+14,38,7,UI_LIFT);
- txt(U_TEXT,x,y+30,w-48,40,UI_FG,L"Прозрачный фон",DT_LEFT);
- sw(A_CLEAR,x+w-36,y+40,game?!cfg.game.opacity:!cfg.opacity);hit(A_CLEAR,x-7,y+30,w+14,40);
- slider(game?A_GAME_BG:A_BG,x,y+81,w,L"Прозрачность фона",game?&cfg.game.opacity:&cfg.opacity,0,100,L"%");
- slider(A_FG,x,y+141,w,L"Непрозрачность текста",&cfg.textOpacity,10,100,L"%");
- section(x,y+211,w,L"Интервалы");
- slider(A_GAP,x,y+250,w,L"Расстояние между значениями",&cfg.gap,1,20,L" пкс");
- slider(A_PAD,x,y+311,w,L"Поля по краям",&cfg.padding,0,12,L" пкс");
+ section(x,y,w,L"Текст и интервалы");
+ slider(A_FG,x,y+43,w,L"Непрозрачность текста",&cfg.textOpacity,10,100,L"%");
+ slider(A_GAP,x,y+119,w,L"Расстояние между значениями",&cfg.gap,1,20,L" пкс");
+ slider(A_PAD,x,y+195,w,L"Поля по краям",&cfg.padding,0,12,L" пкс");
+ hint(x,y+278,w,72,L"Оформление общее для двух режимов. Размер шрифта и прозрачность фона можно настроить отдельно на вкладках «Панель задач» и «В игре».");
  x=UI_SECOND;w=UI_R-x;
  section(x,y,w,L"Подписи и единицы");
  int opts[]={O_LABEL,O_SEP,O_UNIT,O_SMALL,O_LATIN,O_FAHRENHEIT,O_ALIGN,O_WARN};
@@ -64,7 +57,6 @@ static void pageLook(void){
  }
 }
 static void pageColor(void){
- title(L"Нажмите на образец, чтобы выбрать цвет или задать его точные значения RGB.");
  int w=(UI_R-UI_X-28)/3;
  for(int i=0;i<COLORS;i++){
   int x=UI_X+(w+14)*(i%3),y=UI_Y+i/3*64;
@@ -80,50 +72,72 @@ static void pageColor(void){
  button(A_PALETTE,UI_X,UI_Y+338,221,37,L"Вернуть цвета Steam",FALSE);
 }
 static void pagePlots(void){
- title(L"История FPS обновляется раз в секунду. Высота столбиков CPU показывает загрузку каждого потока.");
  int x=UI_X,y=UI_Y,w=UI_COL;
  section(x,y,w,L"Частота кадров");
- toggle(O_HISTORY,x,y+32,w,39);toggle(O_SCALE,x,y+71,w,39);
- slider(A_SECONDS,x,y+120,w,L"История",&cfg.seconds,10,180,L" с");
- slider(A_GWIDTH,x,y+183,w,L"Ширина графика FPS",&cfg.graphWidth,36,260,L" пкс");
- slider(A_THRESH,x,y+246,w,L"Порог просадки от среднего FPS",&cfg.threshold,10,90,L"%");
+ slider(A_SECONDS,x,y+43,w,L"Длина истории",&cfg.seconds,10,180,L" с");
+ slider(A_GWIDTH,x,y+112,w,L"Ширина графика FPS",&cfg.graphWidth,36,260,L" пкс");
+ slider(A_THRESH,x,y+181,w,L"Порог просадки от среднего FPS",&cfg.threshold,10,90,L"%");
+ slider(A_GHEIGHT,x,y+250,w,L"Высота обоих графиков",&cfg.graphHeight,8,36,L" пкс");
  hint(x,y+310,w,86,L"Если минимальный FPS за секунду падает ниже порога, на графике появляется красная отметка. Для этого нужны покадровые данные ETW.");
  x=UI_SECOND;w=UI_R-x;
  section(x,y,w,L"Ядра процессора");
- toggle(O_CORES,x,y+32,w,39);toggle(O_SORT,x,y+71,w,39);
- slider(A_CWIDTH,x,y+120,w,L"Ширина столбика",&cfg.barWidth,1,6,L" пкс");
- slider(A_CMAX,x,y+183,w,L"Верхняя граница загрузки",&cfg.barScale,80,200,L"%");
- slider(A_GHEIGHT,x,y+246,w,L"Высота обоих графиков",&cfg.graphHeight,8,36,L" пкс");
- hint(x,y+310,w,86,L"При частоте выше базовой Windows может показать больше 100%. Увеличьте верхнюю границу, чтобы различать такие пики.");
+ slider(A_CWIDTH,x,y+43,w,L"Ширина столбика",&cfg.barWidth,1,6,L" пкс");
+ slider(A_CMAX,x,y+112,w,L"Верхняя граница загрузки",&cfg.barScale,80,200,L"%");
+ toggle(O_SORT,x,y+185,w,39);
+ hint(x,y+247,w,86,L"При частоте выше базовой Windows может показать больше 100%. Увеличьте верхнюю границу, чтобы различать такие пики.");
+}
+static int availableWidth(void){
+ Slot area=currentSlot(0);return max(0,area.right-area.left);
 }
 static void pagePlace(void){
- title(L"Строка остаётся внутри основной панели задач и скрывается вместе с ней.");
- int x=UI_X,y=UI_Y,w=UI_R-x;
- section(x,y,w,L"Позиция");
+ int x=UI_X,y=UI_Y,w=UI_COL;
+ section(x,y,w,L"Положение");
  for(int i=0;i<2;i++){
-  int a=x+i*(UI_SECOND-UI_X),k=A_SIDE+i;int col=i?UI_R-UI_SECOND:UI_COL;
+  int width=(w-12)/2,a=x+(width+12)*i,k=A_SIDE+i;
   BOOL selected=i==cfg.side;
-  outline(a,y+36,col,108,9,selected?UI_LIME:isHot(k)?UI_SUB:UI_EDGE,selected?RGB(32,48,48):UI_CARD);
-  box(a+17,y+57,col-34,35,5,UI_DARK);
-  for(int j=-2;j<3;j++)box(a+col/2-7+21*j,y+67,14,14,3,j?UI_LIFT:RGB(91,140,188));
-  box(a+col-53,y+70,23,3,1,UI_LOW);box(a+col-48,y+76,18,3,1,UI_LOW);
-  int pos=i?a+col-143:a+25,len=i?78:109;
-  box(pos,y+66,len,17,3,UI_ACCENT);
-  for(int j=0;j<3;j++)box(pos+6+j*(len-8)/3,y+72,(len-16)/3-2,5,1,cfg.color[CPU_COLOR+j]);
-  txt(U_MED,a,y+100,col,31,selected?UI_LIME:UI_FG,i?L"Справа у часов":L"Слева от «Пуска»",DT_CENTER);
-  hit(k,a,y+36,col,108);
+  outline(a,y+35,width,89,8,selected?UI_LIME:isHot(k)?UI_SUB:UI_EDGE,selected?RGB(31,49,48):UI_CARD);
+  box(a+13,y+49,width-26,27,4,UI_DARK);
+  for(int j=-2;j<3;j++)box(a+width/2-5+15*j,y+57,10,10,2,j?UI_LIFT:RGB(91,140,188));
+  box(a+width-36,y+58,16,3,1,UI_LOW);box(a+width-33,y+64,13,3,1,UI_LOW);
+  int pos=i?a+width-85:a+20,len=i?43:53;
+  box(pos,y+55,len,15,3,UI_ACCENT);
+  for(int j=0;j<3;j++)box(pos+4+j*(len-6)/3,y+60,(len-11)/3,5,1,cfg.color[CPU_COLOR+j]);
+  txt(U_SM_BOLD,a,y+80,width,34,selected?UI_LIME:UI_FG,i?L"У часов":L"Слева от «Пуска»",DT_CENTER);
+  hit(k,a,y+35,width,89);
  }
+ section(x,y+152,w,L"Количество рядов");
  const WCHAR *rows[]={L"Авто",L"Один ряд",L"Два ряда"};
- section(x,y+165,UI_COL,L"Количество рядов");
- segments(A_LINES,x,y+200,UI_COL,41,rows,3,cfg.lines);
- slider(A_LIMIT,x,y+265,UI_COL,L"Максимальная ширина",&cfg.limit,0,2200,L" пкс");
- hint(x,y+326,UI_COL,62,L"Ноль включает автоматическую ширину. При малой ширине размер надписей подстраивается.");
- slider(A_DX,UI_SECOND,y+165,UI_R-UI_SECOND,L"Смещение по горизонтали",&cfg.dx,-400,400,L" пкс");
- slider(A_DY,UI_SECOND,y+234,UI_R-UI_SECOND,L"Смещение по вертикали",&cfg.dy,-16,16,L" пкс");
- hint(UI_SECOND,y+301,UI_R-UI_SECOND,78,L"Положительные значения сдвигают строку вправо и вниз. Если мешают значки программ, уменьшите ширину или измените смещение.");
+ segments(A_LINES,x,y+187,w,41,rows,3,cfg.lines);
+ int room=availableWidth();
+ section(x,y+254,w-118,L"Ширина");
+ txt(U_TEXT,x+w-134,y+250,86,32,UI_FG,L"Авто",DT_RIGHT);
+ sw(A_AUTO,x+w-36,y+256,!cfg.limit);hit(A_AUTO,x+w-110,y+246,110,40);
+ if(cfg.limit){
+  slider(A_LIMIT,x,y+289,w,L"Ограничить до",&cfg.limit,96,max(2200,min(8192,max(room,cfg.limit))),L" пкс");
+ }
+ WCHAR help[190];
+ if(room<96)lstrcpyW(help,L"На панели задач мало места. Попробуйте другую сторону.");
+ else if(ui.tray.alignRight!=cfg.side)
+  wsprintfW(help,L"На выбранной стороне нет места. Строка появится %s, доступно %d пкс.",ui.tray.alignRight?L"у часов":L"слева от «Пуска»",room);
+ else if(ui.exampleVisible&&ui.preview.fontSize<cfg.fontSize)
+  wsprintfW(help,L"Доступно %d пкс. Чтобы образец поместился, шрифт уменьшен с %d до %d пкс.",room,cfg.fontSize,ui.preview.fontSize);
+ else if(ui.exampleVisible)
+  wsprintfW(help,L"Образец занимает %d из %d доступных пикселей. Размер шрифта %d пкс.",ui.preview.w,room,ui.preview.fontSize);
+ else wsprintfW(help,L"На этой стороне панели доступно %d пкс.",room);
+ hint(x,y+(cfg.limit?349:298),w,54,help);
+ x=UI_SECOND;
+ section(x,y,w,L"Вид строки");
+ slider(A_SIZE,x,y+34,w,L"Размер шрифта",&cfg.fontSize,10,36,L" пкс");
+ slider(A_BG,x,y+103,w,L"Прозрачность фона",&cfg.opacity,0,100,L"%");
+ section(x,y+189,w-160,L"Смещение");
+ if(cfg.dx||cfg.dy)button(A_ZERO,x+w-111,y+184,111,35,L"Обнулить",FALSE);
+ BOOL right=ui.baseTray.alignRight;
+ int travel=bound(ui.baseTray.right-ui.baseTray.left-96,0,400);
+ slider(A_DX,x,y+233,w,L"По горизонтали",&cfg.dx,right?-travel:-10,right?0:travel,L" пкс");
+ int space=ui.live.dc?ui.tray.height+2-ui.live.h:ui.exampleVisible?ui.tray.height+2-ui.preview.h:32;
+ slider(A_DY,x,y+304,w,L"По вертикали",&cfg.dy,-bound(space/2,0,16),bound((space+1)/2,0,16),L" пкс");
 }
 static void pageInput(void){
- title(L"Данные поступают из Windows и драйверов. Если в игре нет FPS, попробуйте режим ETW.");
  int modeFPS=shownFrameMode();
  unsigned sources=wantedSensors(&cfg);
  int x=UI_X,y=UI_Y,w=UI_COL;
@@ -161,7 +175,7 @@ static void pageInput(void){
  const WCHAR *states[]={
   !modeFPS?L"Отключено":modeFPS==QUALITY_FINE?(session?L"ETW + Windows":missingETW?L"Windows · ETW недоступен":L"ETW после сохранения"):L"Windows · WDDM",
   !(sources&(S_CPU|S_CORES))?L"Отключено":utility?L"Windows · PDH":L"Windows",
-  !cpuTemp?L"Отключено":data.cpuTemp>=0?tempSource:sensor.state==RYZEN_NEEDS_ADMIN?L"Нужны права администратора":sensor.state==RYZEN_UNAVAILABLE?L"Датчик недоступен":L"Нет данных",
+  !cpuTemp?L"Отключено":data.cpuTemp>=0?(tempSource[0]?tempSource:L"Данные доступны"):sensor.state==RYZEN_NEEDS_ADMIN?L"Нужны права администратора":sensor.state==RYZEN_UNAVAILABLE?L"Датчик недоступен":L"Нет данных",
   !gpu?L"Отключено":hasGpu?L"NVIDIA":L"Нет данных",(sources&S_RAM)?L"Windows":L"Отключено"};
  for(int j=0;j<5;j++){
   int top=y+199+j*30;
@@ -169,35 +183,13 @@ static void pageInput(void){
   txt(U_SMALL,x+169,top,w-169,24,(j==0&&missingETW)||(j==2&&cpuTemp&&data.cpuTemp<0)||(j==3&&gpu&&!hasGpu)?UI_WARN:UI_SUB,states[j],DT_RIGHT);
   if(j<4)rule(x,top+26,w);
  }
- if(cpuTemp&&sensor.state==RYZEN_NEEDS_ADMIN)button(A_SENSOR,x,y+355,w,37,L"Включить датчик Ryzen от администратора…",FALSE);
+ if(cpuTemp&&data.cpuTemp<0&&sensor.state==RYZEN_NEEDS_ADMIN)button(A_SENSOR,x,y+355,w,37,L"Включить датчик Ryzen от администратора…",FALSE);
  else if(cpuTemp&&data.cpuTemp>=0){
   WCHAR info[128];wsprintfW(info,L"Температура процессора    %d °C",data.cpuTemp);
   lineText(U_MED,x,y+355,w,UI_LIME,info);
  }
 }
-static void pageProfiles(void){
- title(L"Готовые стили меняют оформление и состав строки. Положение и выбранное приложение сохраняются.");
- int x=UI_X,y=UI_Y,w=UI_R-x;
- const WCHAR *names[]={L"Steam",L"Компактный",L"Минимум"};
- const WCHAR *detail[]={
-  L"Цветные подписи, графики FPS и загрузки ядер, частоты и память.",
-  L"Меньше шрифт и интервалы. Только текущие значения без общих объёмов памяти.",
-  L"Только FPS, загрузка CPU и GPU, процент занятой памяти. Опрос датчиков раз в 3 секунды."};
- for(int i=0;i<3;i++){
-  int a=y+78*i;
-  box(x,a,w,67,8,UI_CARD);lineText(U_MED,x+17,a+8,w-200,UI_FG,names[i]);
-  lineText(U_SMALL,x+17,a+33,w-166,UI_SUB,detail[i]);
-  button(A_PRESET+i,UI_R-134,a+15,117,36,L"Выбрать",FALSE);
- }
- section(x,y+243,w,L"Перенос на другой компьютер");
- hint(x,y+276,w,55,L"Настройки сохраняются в реестре текущего пользователя Windows. Нажмите «Экспорт профиля…» внизу, скопируйте файл .tinytray на другой ПК, выберите «Импорт профиля…» и нажмите «Сохранить».");
- rule(x,y+337,w);
- lineText(U_SMALL,x,y+357,w-190,UI_SUB,L"Сброс вернёт исходные настройки панели задач, игры и горячей клавиши.");
- button(A_RESET,UI_R-166,y+350,166,38,L"Сбросить всё",FALSE);
-}
-
 static void pageGame(void){
- title(L"Нажмите сочетание в игре, чтобы показать или скрыть строку. При переключении на другое окно она исчезнет.");
  int x=UI_X,y=UI_Y,w=UI_COL;
  const GameOptions *g=&cfg.game;
  section(x,y,w,L"Горячая клавиша");
@@ -212,30 +204,105 @@ static void pageGame(void){
  }else if(hud.keyError&&!matchesKey(g)&&g->key==ui.before.game.key&&g->modifiers==ui.before.game.modifiers){
   lineText(U_MED,x,y+84,w,UI_WARN,L"Сочетание занято. Выберите другое.");
  }else{
-  hint(x,y+86,w,58,L"Нажмите на сочетание, чтобы задать своё. Оверлей пропускает щелчки мыши в игру.");
+  hint(x,y+86,w,58,L"Нажмите сочетание в игре, чтобы показать или скрыть строку. Нажмите на него здесь, чтобы изменить.");
  }
- section(x,y+151,w,L"Положение в окне");
+ section(x,y+142,w,L"Положение в игре");
  const WCHAR *anchors[]={L"Слева вверху",L"По центру вверху",L"Справа вверху",
                         L"Слева внизу",L"По центру внизу",L"Справа внизу"};
- txt(U_SMALL,x+184,y+151,w-184,24,UI_LIME,anchors[g->anchor],DT_RIGHT);
+ txt(U_SMALL,x+184,y+142,w-184,24,UI_LIME,anchors[g->anchor],DT_RIGHT);
+ int top=y+178,h=154;
+ outline(x,top,w,h,8,UI_EDGE,UI_DARK);
  for(int i=0;i<6;i++){
-  int a=x+140*(i%3),b=y+186+66*(i/3),id=A_ANCHOR+i;
-  BOOL selected=i==g->anchor;
-  outline(a,b,133,59,7,selected?UI_LIME:isHot(id)?UI_SUB:UI_EDGE,selected?RGB(32,48,48):UI_CARD);
-  box(a+8,b+8,117,43,4,UI_DARK);
-  int bx=a+13+26*(i%3),by=b+(i<3?13:35);
-  box(bx,by,55,11,2,selected?UI_ACCENT:UI_LIFT);
-  for(int j=0;j<4;j++)box(bx+4+j*12,by+4,10,3,1,cfg.color[FPS_COLOR+j]);
-  hit(id,a,b,133,59);
+  int a=x+6+(w-12)*(i%3)/3,b=top+6+(h-12)*(i/3)/2,id=A_ANCHOR+i;
+  int cw=(w-12)*(i%3+1)/3-(a-x-6),ch=(h-12)/2;
+  if(isHot(id))box(a,b,cw,ch,5,UI_CARD);
+  int dot=a+12+(cw-31)*(i%3)/2;
+  box(dot,b+(i<3?11:ch-18),7,7,4,g->anchor==i?UI_LIME:UI_LIFT);
+  hit(id,a,b,cw,ch);
  }
- hint(x,y+330,w,72,L"Подходит для оконного режима и окна без рамки. Если игра занимает весь экран и строка не видна, выберите «Без рамки» в настройках игры.");
- x=UI_SECOND;w=UI_R-x;
- section(x,y,w,L"Оформление в игре");
+ // Map the physical position into the miniature, including the actual margins.
+ RECT bounds=previewBounds();int dw=bounds.right-bounds.left,dh=bounds.bottom-bounds.top;
+ int mw=ui.exampleVisible?ui.preview.w:dw/4,mh=ui.exampleVisible?ui.preview.h:20;
+ POINT pt=gamePoint(gameArea(bounds),mw,mh);
+ int len=bound(MulDiv(mw,w-36,dw),48,w-36),thick=bound(MulDiv(mh,h-34,dh),9,22);
+ int bx=x+17+relativePosition(w-34-len,pt.x-bounds.left,dw-mw);
+ int by=top+15+relativePosition(h-30-thick,pt.y-bounds.top,dh-mh);
+ box(bx,by,len,thick,3,UI_LIME);
+ if(by+thick<top+64||by>top+90)txt(U_SMALL,x+14,top+55,w-28,44,UI_SUB,L"Выберите место на экране",DT_CENTER);
+ hint(x,y+346,w,55,L"Подходит для оконных игр и режима без рамки. Клики проходят сквозь строку в игру.");
+ x=UI_SECOND;
+ section(x,y,w,L"Вид строки");
  const WCHAR *rows[]={L"Один ряд",L"Два ряда"};
  segments(A_GAME_ROWS,x,y+34,w,40,rows,2,g->rows-1);
- slider(A_GAME_SIZE,x,y+89,w,L"Размер шрифта",&cfg.game.fontSize,10,36,L" пкс");
- slider(A_GAME_BG,x,y+150,w,L"Прозрачность фона",&cfg.game.opacity,0,100,L"%");
- slider(A_GAME_X,x,y+211,w,g->anchor%3==1?L"Сдвиг по горизонтали":L"Отступ от бокового края",&cfg.game.offsetX,g->anchor%3==1?-400:0,400,L" пкс");
- slider(A_GAME_Y,x,y+272,w,g->anchor<3?L"Отступ сверху":L"Отступ снизу",&cfg.game.offsetY,0,400,L" пкс");
- hint(x,y+330,w,69,L"Эти параметры действуют только в игре. Показатели, шрифты, графики и цвета общие с панелью задач.");
+ slider(A_GAME_SIZE,x,y+92,w,L"Размер шрифта",&cfg.game.fontSize,10,36,L" пкс");
+ slider(A_GAME_BG,x,y+155,w,L"Прозрачность фона",&cfg.game.opacity,0,100,L"%");
+ section(x,y+226,w-150,L"Смещение");
+ if(g->offsetX||g->offsetY)button(A_GAME_ZERO,x+w-111,y+221,111,35,L"Обнулить",FALSE);
+ slider(A_GAME_X,x,y+267,w,g->anchor%3==1?L"По горизонтали":L"От бокового края",&cfg.game.offsetX,g->anchor%3==1?-400:0,400,L" пкс");
+ slider(A_GAME_Y,x,y+332,w,g->anchor<3?L"От верхнего края":L"От нижнего края",&cfg.game.offsetY,0,400,L" пкс");
+}
+
+static void styleStrip(const Config *c,int x,int y,int w,int h){
+ Config saved=cfg;
+ cfg=*c;
+ Metrics sample=example(FALSE);
+ BOOL visible=preparePreview(&sample,&ui.style,previewBounds(),slot());
+ cfg=saved;
+ box(x,y,w,h,6,RGB(43,49,58));
+ if(!visible){txt(U_SMALL,x,y,w,h,UI_SUB,L"Нет выбранных показателей",DT_CENTER);return;}
+ SIZE size=sampleSize(&ui.style,sc(w-22),sc(h-6));
+ blendSample(&ui.style,sc(x+11),sc(y)+(sc(h)-size.cy)/2,size.cx,size.cy);
+}
+static void pageProfiles(void){
+ readHistory();
+ int x=UI_X,w=UI_R-x;
+ const WCHAR *types[]={L"Готовые стили",L"История"};
+ segments(A_STYLES,x,76,306,39,types,2,ui.historyMode);
+ const WCHAR *targets[]={L"Панель задач",L"В игре"};
+ txt(U_SMALL,UI_R-376,76,98,39,UI_SUB,L"Просмотр",DT_RIGHT);
+ segments(A_PREVIEW,UI_R-258,76,258,39,targets,2,previewInGame());
+ section(x,137,w,ui.trying?L"Примерка":L"Ваши настройки");
+ txt(U_SMALL,x+175,137,w-175,24,UI_SUB,L"Образец с одинаковыми данными для сравнения",DT_RIGHT);
+ styleStrip(&cfg,x,170,w,54);
+ if(!ui.historyMode){
+  const WCHAR *names[]={L"Steam",L"Компактный",L"Минимум"};
+  const WCHAR *detail[]={
+   L"Все показатели, графики и цветные подписи",
+   L"Короткие подписи, меньше отступов и вторичных значений",
+   L"Только FPS, загрузка CPU, GPU и RAM"};
+  for(int i=0;i<3;i++){
+   Config c=styleConfig(i);
+   int top=240+106*i,id=A_PRESET+i;
+   BOOL active=ui.trying&&ui.trial==id&&!memcmp(&c,&cfg,sizeof c);
+   lineText(U_MED,x,top+6,150,active?UI_LIME:UI_FG,names[i]);
+   lineText(U_SMALL,x+150,top+6,w-300,UI_SUB,detail[i]);
+   button(id,UI_R-128,top+1,128,34,active?L"Выбран":L"Примерить",active);
+   styleStrip(&c,x,top+43,w,49);
+  }
+  lineText(U_SMALL,x,565,w,UI_SUB,L"До сохранения можно отменить примерку. После сохранения предыдущий вид останется в истории.");
+ }else if(!ui.history.count){
+  txt(U_BIG,x,328,w,44,UI_FG,ui.historyError?L"Не удалось прочитать историю":L"Здесь будут предыдущие настройки",DT_CENTER);
+  txt(U_TEXT,x,375,w,35,UI_SUB,ui.historyError?L"Проверьте доступ к профилю Windows.":L"При сохранении нового стиля, импорте или сбросе сохраним до пяти версий.",DT_CENTER);
+ }else{
+  for(int i=0;i<ui.history.count;i++){
+   RestorePoint *item=&ui.history.items[i];
+   FILETIME local;SYSTEMTIME t={0};WCHAR stamp[48];
+   if(FileTimeToLocalFileTime(&item->time,&local))FileTimeToSystemTime(&local,&t);
+   wsprintfW(stamp,L"%02d.%02d.%04d",t.wDay,t.wMonth,t.wYear);
+   int top=243+69*i;
+   lineText(U_SM_BOLD,x,top+1,112,UI_FG,stamp);
+   wsprintfW(stamp,L"%02d:%02d:%02d",t.wHour,t.wMinute,t.wSecond);
+   lineText(U_SMALL,x,top+23,112,UI_SUB,stamp);
+   styleStrip(&item->config,x+112,top,w-255,50);
+   button(A_RECALL+i,UI_R-128,top+6,128,38,L"Примерить",FALSE);
+  }
+ }
+ rule(x,603,w);
+ section(x,621,w,L"Профиль в файле");
+ lineText(U_SMALL,x,651,w-625,UI_SUB,L"Файл .tinytray можно перенести на другой компьютер.");
+ button(A_EXPORT,x+450,632,155,39,L"Экспорт…",FALSE);
+ button(A_LOAD,x+617,632,155,39,L"Импорт…",FALSE);
+ if(isHot(A_RESET))box(UI_R-223,632,223,39,7,UI_CARD);
+ txt(U_SMALL,UI_R-223,632,217,39,isHot(A_RESET)?UI_WARN:UI_SUB,L"Исходные настройки",DT_RIGHT);
+ hit(A_RESET,UI_R-223,632,223,39);
 }

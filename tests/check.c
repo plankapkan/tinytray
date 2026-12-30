@@ -1,3 +1,34 @@
+// These tests redirect every profile and history read/write to memory.
+#define UNICODE
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+typedef struct {DWORD n;BYTE bytes[8192];} TestValue;
+static TestValue testProfile,testHistory;
+static int registryWrites;
+static BOOL denyHistory,denyProfile;
+static int alerts;
+static int WINAPI mockAlert(HWND owner,LPCWSTR text,LPCWSTR title,UINT flags){
+ alerts++;return IDCANCEL;
+}
+#define MessageBoxW mockAlert
+static TestValue *testValue(LPCWSTR path,LPCWSTR name){
+ if(lstrcmpW(path,L"Software\\TinyTray"))return NULL;
+ return !lstrcmpW(name,L"Profile")?&testProfile:!lstrcmpW(name,L"StyleHistory")?&testHistory:NULL;
+}
+static LSTATUS WINAPI testRead(HKEY key,LPCWSTR path,LPCWSTR name,DWORD flags,LPDWORD type,PVOID data,LPDWORD n){
+ TestValue *v=testValue(path,name);
+ if(!v||!v->n)return ERROR_FILE_NOT_FOUND;
+ if(*n<v->n)return ERROR_MORE_DATA;
+ *n=v->n;CopyMemory(data,v->bytes,*n);return ERROR_SUCCESS;
+}
+static LSTATUS WINAPI testWrite(HKEY key,LPCWSTR path,LPCWSTR name,DWORD type,LPCVOID data,DWORD n){
+ TestValue *v=testValue(path,name);
+ if(!v||n>sizeof(v->bytes)||key!=HKEY_CURRENT_USER||type!=REG_BINARY||(v==&testHistory&&denyHistory)||(v==&testProfile&&denyProfile))return ERROR_ACCESS_DENIED;
+ registryWrites++;v->n=n;CopyMemory(v->bytes,data,n);return ERROR_SUCCESS;
+}
+#define RegGetValueW testRead
+#define RegSetKeyValueW testWrite
 #define wWinMain ApplicationMain
 #include "../src/main.c"
 #undef wWinMain
@@ -31,9 +62,18 @@ int wmain(int argc,WCHAR **argv){
   wprintf(L"%s %dx%d\n",file,s.w,s.h);
  }
  dropSurface(&s);
- cfg=preset(0);ui.before=cfg;ui.scale=100;ui.demo=1;initUIFonts();
+ cfg=preset(0);setTransparent(TRUE);ui.before=cfg;ui.scale=100;initUIFonts();
+ Metrics actual=data;
+ data=example(FALSE);data.fps=0;data.cpu=12;data.peak=38;data.cpuTemp=43;data.gpu=6;data.gpuTemp=37;
+ data.vram=25;data.ram=163;data.ramPct=34;data.clock=482;
+ for(int i=0;i<data.num;i++)data.cores[i]=(53*i)%35;
  for(int i=0;i<PG_COUNT;i++){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\settings%d.bmp",i);bmp(&ui.buffer,file);
  }
- validate();closeSensors();return 0;
+ ui.width=windowWidth(3440,110);ui.scale=110;
+ for(int i=0;i<PG_COUNT;i++){
+  showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
+ }
+ ui.width=0;
+ data=actual;validate();closeSensors();return 0;
 }

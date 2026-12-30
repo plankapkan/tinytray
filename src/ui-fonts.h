@@ -76,7 +76,6 @@ static const int weights[]={400,600,700,900};
 static int weightId(int weight){return weight<500?0:weight<650?1:weight<800?2:3;}
 static void pageFonts(void){
  initFamilies();
- title(L"Прокрутите колесо мыши, нажмите ↑ и ↓ или начните вводить название. Результат сразу виден вверху.");
  int x=UI_X,w=UI_COL,y=UI_Y;
  section(x,y,w,L"Шрифты Windows");
  WCHAR count[58];wsprintfW(count,L"%d из %d",familyCount?ui.fontIndex+1:0,familyCount);
@@ -107,8 +106,5 @@ static void pageFonts(void){
  lineText(U_MED,x,y+190,167,UI_FG,L"Значения");
  txt(U_TEXT,x+161,y+190,w-161,24,UI_LIME,cfg.face,DT_RIGHT);
  segments(A_VALUEWT,x,y+222,w,41,names,4,weightId(cfg.valueWeight));
- BOOL game=previewInGame();
- slider(game?A_GAME_SIZE:A_SIZE,x,y+282,w,game?L"Размер текста в игре":L"Размер текста на панели",
-        game?&cfg.game.fontSize:&cfg.fontSize,10,36,L" пкс");
- hint(x,y+346,w,55,L"Профиль Steam использует жирные подписи и обычные цифры. Набор начертаний зависит от шрифта.");
+ hint(x,y+293,w,86,L"Прокрутите список, нажмите ↑ и ↓ или начните вводить название шрифта. Размер текста задаётся отдельно на вкладках «Панель задач» и «В игре».");
 }

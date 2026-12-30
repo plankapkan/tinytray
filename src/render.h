@@ -1,5 +1,5 @@
 // Pixels in this top-down DIB are premultiplied BGRA after compose().
-typedef struct {HDC dc;HBITMAP bitmap;HGDIOBJ original;DWORD *bits;int w,h;} Surface;
+typedef struct {HDC dc;HBITMAP bitmap;HGDIOBJ original;DWORD *bits;int w,h,fontSize,rows;} Surface;
 static void dropSurface(Surface *s){
  if(s->dc){SelectObject(s->dc,s->original);DeleteObject(s->bitmap);DeleteDC(s->dc);}
  ZeroMemory(s,sizeof(*s));
@@ -29,6 +29,7 @@ static DWORD mixPixels(DWORD a,DWORD b,unsigned t){
 }
 static BOOL scaleSurface(Surface *dest,const Surface *source,int w,int h){
  if(!source->bits||source==dest||w<=0||h<=0||w>source->w||h>source->h||!surface(dest,w,h))return FALSE;
+ dest->fontSize=MulDiv(source->fontSize,h,source->h);dest->rows=source->rows;
  int sx=(source->w*65536+w/2)/w,sy=(source->h*65536+h/2)/h;
  GdiFlush();
  for(int y=0,fy=(sy-65536)/2;y<h;y++,fy+=sy){
@@ -262,38 +263,47 @@ static int lineWidth(Layout *l,int begin,int end,int sep){
  return w;
 }
 static void measure(Paint *p,Layout *l,int limit,int availableH){
- p->shrink=limit<=650;
- int two=cfg.lines==2||(!cfg.lines&&cfg.side);
- int cap=cfg.side && !cfg.lines?min(18,cfg.fontSize):cfg.fontSize;
- int size=min(cap,availableH-2);
+ p->shrink=FALSE;
+ int size=min(cfg.fontSize,availableH-2);
  for(;;){
   ZeroMemory(l,sizeof *l);
   fonts(p,size);l->size=size;l->padRAM=p->shrink?0:px(p,9);
   p->pass=0;
   for(int j=0;j<BLOCKS;j++){
    int id=cfg.order[j];
-   if(!cfg.enabled[id])continue;
+   if(!cfg.enabled[id]||(id==BLOCK_FPS&&cfg.quality==QUALITY_OFF))continue;
    p->x=0;block(p,id);
    if(p->x){l->id[l->n]=id;l->w[l->n++]=p->x;}
   }
   if(!l->n){freeFonts(p);return;}
   p->x=0;divider(p);int sep=p->x;
-  if(!cfg.lines&&!two&&availableH>=30&&l->n>1&&lineWidth(l,0,l->n,sep)>limit*5/4)two=TRUE;
-  l->rows=two && l->n>1?2:1;
-  l->start[1]=l->n;l->start[2]=l->n;
-  if(l->rows==2){
-   int best=INT_MAX;
-   for(int k=1;k<l->n;k++){
-    int left=lineWidth(l,0,k,sep),right=lineWidth(l,k,l->n,sep);
-    if(max(left,right)<best){best=max(left,right);l->start[1]=k;}
-   }
-  }
   l->pad=max(1,px(p,cfg.padding));
   l->lineH=max(size+max(2,px(p,7)),px(p,cfg.graphHeight)+2);
+  l->rows=1;l->start[1]=l->start[2]=l->n;
+  l->lineWidth[0]=lineWidth(l,0,l->n,sep);
+  // Auto uses the actual contiguous space on either side of Start. Try the
+  // requested size first. A second row is useful only if it improves the fit.
+  if(l->n>1 && (cfg.lines==2||(!cfg.lines&&l->lineWidth[0]+2*l->pad>limit))){
+   int best=INT_MAX,split=1;
+   for(int k=1;k<l->n;k++){
+    int left=lineWidth(l,0,k,sep),right=lineWidth(l,k,l->n,sep);
+    if(max(left,right)<best){best=max(left,right);split=k;}
+   }
+   int single=MulDiv(size,limit,l->lineWidth[0]+2*l->pad);
+   int pair=min(MulDiv(size,limit,best+2*l->pad),MulDiv(size,availableH,2*l->lineH));
+   if(cfg.lines==2||pair>single||(availableH>=2*l->lineH&&best+2*l->pad<=limit)){
+    l->rows=2;l->start[1]=split;
+    l->lineWidth[0]=lineWidth(l,0,split,sep);l->lineWidth[1]=lineWidth(l,split,l->n,sep);
+   }
+  }
   l->height=l->rows*l->lineH;
-  for(int k=0;k<l->rows;k++)l->lineWidth[k]=lineWidth(l,l->start[k],l->start[k+1],sep);
   l->width=max(l->lineWidth[0],l->lineWidth[1])+2*l->pad;
-  if((l->width<=limit&&l->height<=availableH)||size<=9)return;
+  if(l->width<=limit&&l->height<=availableH)return;
+  // A short profile may already fit a narrow slot with all original spacing.
+  if(!p->shrink&&limit<=650&&l->width>limit){
+   freeFonts(p);p->shrink=TRUE;continue;
+  }
+  if(size<=9)return;
   int guess=min(MulDiv(size,limit,l->width),MulDiv(size,availableH,l->height));
   freeFonts(p);size=max(9,min(size-1,guess));
  }
@@ -337,6 +347,7 @@ static BOOL render(const Metrics *m,Surface *out,int maxW,int maxH){
  if(!l.n)return FALSE;
  BOOL ok=surface(out,l.width,l.height)&&surface(&mask,l.width,l.height);
  if(ok){
+  out->fontSize=l.size;out->rows=l.rows;
   paintRow(&paint,&l,out,1);paintRow(&paint,&l,&mask,2);
   GdiFlush();compose(out,&mask);
  }

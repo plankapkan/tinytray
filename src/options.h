@@ -89,7 +89,7 @@ static BOOL valid(const Config *p){
  for(int j=0;j<COLORS;j++)if(p->color[j]>0xffffff)return FALSE;
  #define RANGE(n,lo,hi) (p->n>=(lo)&&p->n<=(hi))
  return RANGE(side,0,1)&&RANGE(lines,0,2)&&RANGE(dx,-400,400)&&RANGE(dy,-16,16)
-  &&RANGE(limit,0,2200)&&RANGE(fontSize,10,36)&&RANGE(gap,1,20)&&RANGE(opacity,0,100)
+  &&RANGE(limit,0,8192)&&RANGE(fontSize,10,36)&&RANGE(gap,1,20)&&RANGE(opacity,0,100)
   &&RANGE(textOpacity,10,100)&&RANGE(padding,0,12)&&RANGE(seconds,10,180)
   &&RANGE(graphWidth,36,260)&&RANGE(graphHeight,8,36)&&RANGE(threshold,10,90)
   &&RANGE(barWidth,1,6)&&RANGE(barScale,80,200)&&RANGE(period,0,4)

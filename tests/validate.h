@@ -52,17 +52,53 @@ static void validate(void){
  for(int i=0;i<COUNT(widths);i++){
   int span=widths[i],start=span*38/100;
   cfg.side=1;cfg.limit=2200;cfg.dx=400;
-  Slot safe=taskbarSlot(span,53,start,span-start,span-240);
+  Slot safe=trayLayout(span,53,start,span-start,span-240,cfg.limit,cfg.dx);
   CHECK(safe.right<=span-246&&safe.left>=span-start&&safe.right>safe.left);
   cfg.side=0;cfg.dx=0;
-  Slot fallback=taskbarSlot(span,53,0,700,span-240);
+  Slot fallback=trayLayout(span,53,0,700,span-240,cfg.limit,cfg.dx);
   CHECK(fallback.alignRight&&fallback.left>=700&&fallback.right<=span-246);
-  safe=taskbarSlot(span,53,start,span-start,span-240);
+  safe=trayLayout(span,53,start,span-start,span-240,cfg.limit,cfg.dx);
   CHECK(!safe.alignRight&&safe.right<start&&safe.left==10);
  }
  cfg=base;
  Metrics m=example(FALSE);
  Surface test={0};
+ cfg.side=1;cfg.lines=0;cfg.limit=0;
+ Slot freeRight=trayLayout(6400,53,2500,3900,6150,0,0);
+ CHECK(freeRight.right-freeRight.left>2200&&freeRight.left>=3900&&freeRight.right<6150);
+ CHECK(prepare(&m,&test,freeRight));
+ int fullWidth=test.w,fullHeight=test.h;
+ CHECK(fullWidth>900&&fullHeight==29);
+ CHECK(prepare(&m,&test,trayLayout(6400,53,2500,3900,6150,2200,0)));
+ CHECK(test.w==fullWidth&&test.h==fullHeight);
+ cfg.side=0;CHECK(prepare(&m,&test,trayLayout(6400,53,2500,3900,6150,0,0)));
+ CHECK(test.w==fullWidth&&test.h==fullHeight);
+ cfg.side=1;
+ Slot local=trayLayout(3440,53,1308,1889,3197,0,0);
+ CHECK(local.right-local.left==1047);
+ CHECK(prepare(&m,&test,local)&&test.w<=1047&&test.h<=51);
+ printf("Auto: free %d px, full-size %d x %d. 3440 px screen: right slot %d px, row %d x %d\n",
+   freeRight.right-freeRight.left,fullWidth,fullHeight,local.right-local.left,test.w,test.h);
+ // Test 1, 2 and automatic rows on narrow, wide and ultrawide desktops.
+ int capacities[]={96,160,320,450,620,672,1047,1311,2232,3440,5100};
+ for(int profile=0;profile<3;profile++)for(int rows=0;rows<=2;rows++){
+  cfg=preset(profile);cfg.lines=rows;cfg.fontSize=rows==2?17:22;
+  Metrics demo=example(profile==0);
+  Surface natural={0};
+  CHECK(prepare(&demo,&natural,(Slot){0,6000,51}));
+  for(int j=0;j<COUNT(capacities);j++){
+   int span=capacities[j];cfg.side=j%2;
+   CHECK(prepare(&demo,&test,(Slot){0,span,51}));
+   CHECK(test.w<=span&&test.h<=51&&test.w>0&&test.h>0);
+   if(span>=natural.w){
+    CHECK(test.w==natural.w&&test.h==natural.h&&test.fontSize==natural.fontSize);
+    CHECK(fingerprint(&test)==fingerprint(&natural));
+   }
+  }
+  dropSurface(&natural);
+ }
+ puts("99 widths, profile and row combinations: no clipping, natural pixel match when space permits");
+ cfg=base;
  int modes[]={0,25,76,100};
  for(int j=0;j<COUNT(modes);j++){
   cfg.opacity=modes[j];CHECK(render(&m,&test,1290,51));
@@ -91,20 +127,20 @@ static void validate(void){
  puts("Independent 10% text, scaled premultiplied pixels and clear backgrounds OK");
  dropSurface(&test);
  cfg=base;
- ui.scale=110;showPage(PG_LOOK);ui.previewTarget=1;drawSettings();
+ ui.scale=110;showPage(PG_PLACE);ui.previewTarget=1;drawSettings();
  Hit bg=which(A_BG);CHECK(bg.slider==&cfg.opacity);
  slide(bg,bg.x);CHECK(cfg.opacity==100);
  slide(bg,bg.x+bg.w);CHECK(cfg.opacity==0);
- act(A_CLEAR);CHECK(cfg.opacity==76);
- act(A_CLEAR);CHECK(cfg.opacity==0);
+ slide(bg,bg.x+7+MulDiv(24,bg.w-14,100));CHECK(cfg.opacity==76);
+ slide(bg,bg.x+bg.w);CHECK(cfg.opacity==0);
  drawSettings();bmp(&ui.buffer,L"previews\\transparent.bmp");
  ui.page=PG_FONTS;drawSettings();
  CHECK(familyCount>5);int idx=ui.fontIndex;
  unsigned long long first=fingerprint(&ui.preview);
- settingsProc(NULL,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(400,320));
+ settingsProc(NULL,WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),MAKELPARAM(sc(UI_X+80),sc(FIRST_FACE_Y+20)));
  CHECK(ui.fontIndex==idx+1 && !lstrcmpiW(cfg.face,cfg.titleFace));
  drawSettings();CHECK(fingerprint(&ui.preview)!=first);
- settingsProc(NULL,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),MAKELPARAM(400,320));
+ settingsProc(NULL,WM_MOUSEWHEEL,MAKEWPARAM(0,WHEEL_DELTA),MAKELPARAM(sc(UI_X+80),sc(FIRST_FACE_Y+20)));
  drawSettings();CHECK(ui.fontIndex==idx && fingerprint(&ui.preview)==first);
  act(A_SCOPE+1);selectFace(idx-1,TRUE);
  CHECK(!lstrcmpiW(cfg.face,base.face)&&lstrcmpiW(cfg.titleFace,base.titleFace));
@@ -122,7 +158,7 @@ static void validate(void){
   CHECK(test.w>0 && test.h>0 && valid(&cfg));
  }
  dropSurface(&test);
- cfg=migrated;showPage(PG_GAME);ui.demo=1;
+ cfg=migrated;showPage(PG_GAME);
  drawSettings();bmp(&ui.buffer,L"previews\\game.bmp");
  CHECK(which(A_ANCHOR+5).id&&which(A_GAME_BIND).id&&which(A_GAME_BG).slider==&cfg.game.opacity);
  CHECK(ui.preview.h>0&&ui.preview.w>600);
@@ -139,7 +175,7 @@ static void validate(void){
  act(A_GAME_ROWS+1);act(A_ANCHOR+5);drawSettings();
  CHECK(cfg.game.rows==2&&cfg.game.anchor==5&&ui.preview.h>40);
  Config snapshot=cfg;act(A_PRESET+1);CHECK(!memcmp(&snapshot.game,&cfg.game,sizeof cfg.game));
- act(A_GAME_RESET);CHECK(cfg.game.enabled&&cfg.game.key==VK_F10&&cfg.game.modifiers==(MOD_CONTROL|MOD_SHIFT));
+ act(A_UNDO);act(A_GAME_RESET);CHECK(cfg.game.enabled&&cfg.game.key==VK_F10&&cfg.game.modifiers==(MOD_CONTROL|MOD_SHIFT));
  act(A_GAME_ENABLE);CHECK(!cfg.game.enabled);
  cfg=base;cfg.game.offsetX=400;cfg.game.offsetY=400;
  RECT edge=gameArea((RECT){-460,-123,-100,56});
@@ -159,8 +195,9 @@ static void validate(void){
  CHECK(anti>20);
  DWORD before=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
  for(int i=0;i<100;i++){
-  ui.page=i%PG_COUNT;ui.scale=(int[]){100,110,125,150,175}[i%5];
-  ui.demo=i%3;drawSettings();
+  showPage(i%PG_COUNT);ui.scale=(int[]){75,90,100,110,125,150,175,200}[i%8];
+  ui.width=i%2?UI_MIN_W:windowWidth(3440,ui.scale);
+  drawSettings();
   CHECK(ui.count>0 && ui.count<COUNT(ui.hits));
   for(int j=0;j<ui.count;j++){
    Hit a=ui.hits[j];CHECK(a.x>=0&&a.y>=0&&a.x+a.w<=UI_W&&a.y+a.h<=UI_H);
@@ -169,7 +206,8 @@ static void validate(void){
  }
  DWORD after=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
  CHECK(after<=before+4);
- printf("100 redraws at 5 DPI scales: GDI %lu -> %lu, antialias coverage %d\n",before,after,anti);
+ ui.width=UI_MIN_W;
+ printf("100 redraws at 8 DPI scales: GDI %lu -> %lu, antialias coverage %d\n",before,after,anti);
  cfg=base;
  QueryPerformanceFrequency(&ticks);
  LONGLONG t=ticks.QuadPart;
@@ -200,6 +238,6 @@ static void validate(void){
  cfg=base;refreshSensors();CHECK(sensorMask==(S_CPU_ALL|S_GPU_ALL|S_RAM));
  puts("Selective polling RAM / FPS / minimal / full preset OK");
  validateUX();
- dropSurface(&ui.scaled);dropSurface(&ui.preview);dropSurface(&ui.buffer);freeFamilies();
+ dropPreviews();freeFamilies();
  for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);
 }

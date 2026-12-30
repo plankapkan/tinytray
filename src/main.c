@@ -10,7 +10,7 @@
 
 static HINSTANCE instance;
 static HWND host,bar,panel,settings;
-static BOOL hidden,menuBusy,renderPending;
+static BOOL hidden,menuBusy,renderPending,traySample;
 static Surface picture;
 static NOTIFYICONDATAW ni={.cbSize=sizeof(ni)};
 static HWINEVENTHOOK barHook;
@@ -23,6 +23,7 @@ static void openGameSettings(void);
 static void shortcutPressed(void);
 static void openSettings(void);
 static void updateSettings(void);
+static void syncPreviewBounds(void);
 static void cancelSettings(void);
 static void uiRegister(void);
 static BOOL uiKey(MSG *msg);
@@ -47,7 +48,7 @@ static void attach(void){
  if(tid)barHook=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,NULL,moved,0,tid,WINEVENT_OUTOFCONTEXT);
 }
 typedef struct {int left,right,height,alignRight;} Slot;
-static Slot taskbarSlot(int span,int height,int start,int iconsEnd,int tray){
+static Slot trayLayout(int span,int height,int start,int iconsEnd,int tray,int limit,int dx){
  int first=start>=0&&start<span?start:span*38/100;
  int last=iconsEnd>first&&iconsEnd<=span?iconsEnd:first+height;
  if(first>=span/5)last=max(last,span-first);
@@ -57,11 +58,11 @@ static Slot taskbarSlot(int span,int height,int start,int iconsEnd,int tray){
  // A left-aligned Start can leave no room at all on the requested side.
  BOOL right=cfg.side?(rightRoom>=96||rightRoom>=leftRoom):(leftRoom<96&&rightRoom>leftRoom);
  if(right){
-  int end=bound(rightEnd+cfg.dx,min(rightEnd,rightStart+96),rightEnd);
-  return (Slot){max(rightStart,end-(cfg.limit?cfg.limit:450)),end,max(0,height-2),TRUE};
+  int end=bound(rightEnd+dx,min(rightEnd,rightStart+96),rightEnd);
+  return (Slot){limit?max(rightStart,end-limit):rightStart,end,max(0,height-2),TRUE};
  }
- int begin=bound(10+cfg.dx,0,max(0,leftEnd-96));
- if(cfg.limit)leftEnd=min(leftEnd,begin+cfg.limit);
+ int begin=bound(10+dx,0,max(0,leftEnd-96));
+ if(limit)leftEnd=min(leftEnd,begin+limit);
  return (Slot){begin,leftEnd,max(0,height-2),FALSE};
 }
 static int barEdge(PCWSTR name,int origin,BOOL end){
@@ -70,12 +71,15 @@ static int barEdge(PCWSTR name,int origin,BOOL end){
  if(!item||!GetWindowRect(item,&r)||r.right<=r.left)return -1;
  return (end?r.right:r.left)-origin;
 }
-static Slot slot(void){
- RECT r={0,0,3440,53};
- if(bar)GetWindowRect(bar,&r);
- return taskbarSlot(r.right-r.left,r.bottom-r.top,barEdge(L"Start",r.left,FALSE),
-   barEdge(L"ReBarWindow32",r.left,TRUE),barEdge(L"TrayNotifyWnd",r.left,FALSE));
+static Slot slotAt(int limit,int dx){
+ RECT r;
+ if(!bar||!GetWindowRect(bar,&r))
+  r=(RECT){0,0,GetSystemMetrics(SM_CXSCREEN),MulDiv(48,GetDpiForSystem(),96)};
+ return trayLayout(r.right-r.left,r.bottom-r.top,barEdge(L"Start",r.left,FALSE),
+   barEdge(L"ReBarWindow32",r.left,TRUE),barEdge(L"TrayNotifyWnd",r.left,FALSE),limit,dx);
 }
+static Slot currentSlot(int limit){return slotAt(limit,cfg.dx);}
+static Slot slot(void){return currentSlot(cfg.limit);}
 static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  int w=area.right-area.left;
  if(!render(m,s,w,area.height))return FALSE;
@@ -90,20 +94,24 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  return TRUE;
 }
 #include "overlay.h"
+static POINT trayPoint(Slot area,int w,int h){
+ return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
+}
 static void refresh(void){
+ if(settings)syncPreviewBounds();
  if(sensorMask!=wantedSensors(&cfg)){refreshSensors();sensorStatus();}
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
  if(!panel)return;
  RECT r;
- if(hidden||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
+ if((hidden&&!traySample)||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
   if(IsWindowVisible(panel))ShowWindow(panel,SW_HIDE);
   return;
  }
  Slot area=slot();
- if(!prepare(&data,&picture,area)){ShowWindow(panel,SW_HIDE);return;}
- int x=area.alignRight?area.right-picture.w:area.left;
- int y=bound((area.height+2-picture.h)/2+cfg.dy,0,area.height+2-picture.h);
- SetWindowPos(panel,HWND_TOP,x,y,picture.w,picture.h,SWP_NOACTIVATE);
+ Metrics model;if(traySample)model=example(FALSE);
+ if(!prepare(traySample?&model:&data,&picture,area)){ShowWindow(panel,SW_HIDE);return;}
+ POINT pt=trayPoint(area,picture.w,picture.h);
+ SetWindowPos(panel,HWND_TOP,pt.x,pt.y,picture.w,picture.h,SWP_NOACTIVATE);
  POINT src={0};
  SIZE size={picture.w,picture.h};
  BLENDFUNCTION blendFn={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
@@ -147,9 +155,17 @@ static BOOL elevate(BOOL open,BOOL fps){
     .lpVerb=L"runas",.lpFile=exe,.lpParameters=fps?(open?L"/fps-settings":L"/fps"):(open?L"/sensor-settings":L"/sensor"),.nShow=SW_SHOWNORMAL};
  return ShellExecuteExW(&req);
 }
+static BOOL saveRollbackPoint(void);
+static BOOL revertHistory(void);
 static BOOL commitSettings(void){
+ if(settings&&!saveRollbackPoint()){
+  MessageBoxW(settings,L"Не удалось сохранить предыдущий вид. Настройки не изменены.",L"TinyTray",MB_OK|MB_ICONWARNING);
+  return FALSE;
+ }
  if(!saveConfig()){
-  MessageBoxW(settings?settings:host,L"Не удалось сохранить настройки в профиле Windows. Проверьте права на запись и повторите попытку.",
+  BOOL restored=!settings||revertHistory();
+  MessageBoxW(settings?settings:host,restored?L"Не удалось сохранить настройки в профиле Windows. Проверьте права на запись и повторите попытку.":
+   L"Профиль не изменён. Не удалось восстановить историю настроек.",
    L"TinyTray",MB_OK|MB_ICONWARNING);
   return FALSE;
  }
@@ -164,6 +180,7 @@ static BOOL restartElevated(BOOL fps){
   committed=before;
   if(!storeProfile(&before))MessageBoxW(settings?settings:host,
     L"Не удалось восстановить старый профиль. Новые параметры остались сохранёнными.",L"TinyTray",MB_OK|MB_ICONWARNING);
+  else if(settings&&!revertHistory())MessageBoxW(settings,L"Не удалось восстановить историю настроек.",L"TinyTray",MB_OK|MB_ICONWARNING);
   return FALSE;
  }
  if(settings)DestroyWindow(settings);
@@ -217,9 +234,6 @@ static void showMenu(void){
  AppendMenuW(m,0,10,item);
  if(gameWindow)AppendMenuW(m,0,11,L"Выключить оверлей в игре");
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
- AppendMenuW(m,cfg.side?0:MF_CHECKED,1,L"Слева от «Пуска»");
- AppendMenuW(m,cfg.side?MF_CHECKED:0,2,L"Справа у часов");
- AppendMenuW(m,cfg.opacity?0:MF_CHECKED,8,L"Прозрачный фон");
  AppendMenuW(m,0,3,hidden?L"Показать строку":L"Скрыть строку");
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
  AppendMenuW(m,cfg.quality!=QUALITY_OFF&&cfg.enabled[BLOCK_FPS]?MF_CHECKED:0,4,L"Показывать FPS");
@@ -231,12 +245,7 @@ static void showMenu(void){
  int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,host,NULL);
  DestroyMenu(m);PostMessageW(host,WM_NULL,0,0);menuBusy=FALSE;
  Config before=cfg;
- if(id==1||id==2){
-  if(cfg.side!=id-1){cfg.side=id-1;cfg.dx=cfg.dy=cfg.limit=0;}
-  hidden=FALSE;
- }
  if(id==3){hidden=!hidden;postRefresh();return;}
- if(id==8)setTransparent(cfg.opacity!=0);
  if(id==9){enableRyzen();return;}
  if(id==4){
   cfg.quality=cfg.quality!=QUALITY_OFF && cfg.enabled[BLOCK_FPS]?QUALITY_OFF:QUALITY_OS;
@@ -262,7 +271,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
    shortcutPressed();
   return 0;
  case GAME_MOVED:
-  hud.pending=FALSE;if(gameWindow)updateGame(GetForegroundWindow(),FALSE);return 0;
+  hud.pending=FALSE;if(gameWindow)updateGame(GetForegroundWindow(),FALSE);if(settings)syncPreviewBounds();return 0;
  case UPDATE_PANEL:renderPending=FALSE;refresh();return 0;
  case TRAY_EVENT:
   if(l==WM_RBUTTONUP)showMenu();else if(l==WM_LBUTTONUP)openSettings();return 0;
