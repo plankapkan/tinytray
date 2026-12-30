@@ -38,7 +38,7 @@ enum {
  A_PREVIEW=350,A_PREVIEW_GAME,A_GO_INPUT,A_UNDO,A_STYLES,A_HISTORY,A_NATIVE,A_ZERO,A_GAME_ZERO,
  A_RECALL=370,A_SECTION=390,A_PANEL_ENABLE=405,A_TRAY_ENABLE,A_MAIN_ICON,A_ONLY_ICONS_GAME,
  A_ICON_PICK=410,A_ICON_TOGGLE=420,A_TINT=430,A_WARM=435,A_HOT,A_FIXED,A_LEVEL=440,A_SWATCH=450,
- A_ICON_VIEW=470,A_NUM_OUTLINE=472,A_NUM_SIZE,A_NUM_RESET,A_MARK_COLOR,A_ICON_UNIT,A_TEMP_UNIT=477,A_NUM_WINDOWS=479,A_MARK=480,A_NUM_WEIGHT=490,A_MARK_WEIGHT=500
+ A_ICON_VIEW=470,A_NUM_OUTLINE=472,A_NUM_SIZE,A_NUM_RESET,A_MARK_COLOR,A_ICON_UNIT,A_TEMP_UNIT=477,A_NUM_WINDOWS=479,A_MARK=480,A_NUM_WEIGHT=490,A_MARK_WEIGHT=500,A_STARTUP=510,A_STARTUP_RETRY
 };
 typedef struct {int id,x,y,w,h,lo,hi;int *slider;} Hit;
 typedef struct {FILETIME time; Config config;} RestorePoint;
@@ -47,6 +47,8 @@ typedef struct {
  Config before,personal;
  StyleHistory history,previousHistory;
  BOOL trying,historyMode,historyLoaded,historyError,historyWritten;
+ BOOL startupSaved,startupWanted;
+ HRESULT startupStatus;
  int page,selected,hot,pressed,focus,trial,manualWidth,personalWidth;
  int count,scale,width,modal;
  BOOL keyboard,recording,previewOnly;
@@ -71,6 +73,10 @@ typedef struct {
  WCHAR notice[150];
 } SettingsState;
 static SettingsState ui;
+// A machine privilege must never be enabled by importing a profile.
+static int startupEdit(void){return ui.startupWanted-ui.startupSaved;}
+static BOOL changedSettings(void){return startupEdit()||memcmp(&cfg,&ui.before,sizeof cfg);}
+
 static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре",L"Значки"};
 static const WCHAR *periodNames[]={L"0,5 секунды",L"1 секунда",L"2 секунды",L"3 секунды",L"5 секунд"};
 static const WCHAR *groupNames[]={L"Кадры в секунду",L"Процессор",L"Видеокарта",L"Оперативная память"};

@@ -29,7 +29,7 @@ try {
     $flags = @(
         '-target','x86_64-windows-gnu','-mcpu=baseline','-U_WIN32_WINNT','-D_WIN32_WINNT=0x0A00','-DWINVER=0x0A00','-Oz','-s','-municode',
         '-Wall','-Wno-unused-function','-lcomdlg32','-lmsimg32','-lpdh','-ltdh',
-        '-luser32','-lgdi32','-lshell32','-lpowrprof','-ladvapi32'
+        '-luser32','-lgdi32','-lshell32','-lpowrprof','-ladvapi32','-lpsapi','-lole32','-loleaut32','-luuid'
     )
     & $ZigPath cc src/main.c .build/tiny.res -o $Output '-Wl,--subsystem,windows' @flags
     if ($LASTEXITCODE) { throw 'Application build failed' }
@@ -51,7 +51,7 @@ try {
     if ($OverlayTests -or $MeasureSeconds) {
         & $ZigPath cc tests/presents.c .build/tiny.res -o .build/tests/presents.exe @flags -ld3d11 -ldxgi
         if ($LASTEXITCODE) { throw 'Direct3D fixture build failed' }
-        & $ZigPath cc tests/overlay.c .build/tiny.res -o .build/tests/overlay.exe @flags -lpsapi
+        & $ZigPath cc tests/overlay.c .build/tiny.res -o .build/tests/overlay.exe @flags
         if ($LASTEXITCODE) { throw 'Overlay tests did not compile' }
         Push-Location .build
         try {

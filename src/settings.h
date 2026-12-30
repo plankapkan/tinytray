@@ -98,6 +98,9 @@ static BOOL validateEdits(void){
  return TRUE;
 }
 static void saveWithSensor(void){
+ if(startupEdit()){
+  lstrcpyW(ui.notice,L"Сначала сохраните или отмените изменение автозапуска.");return;
+ }
  if(sensor.state!=RYZEN_NEEDS_ADMIN)return;
  if((ui.trying||memcmp(&cfg,&ui.before,sizeof cfg))&&
     MessageBoxW(settings,L"Сохранить изменения и перезапустить TinyTray для доступа к датчику Ryzen?",
@@ -105,6 +108,25 @@ static void saveWithSensor(void){
  if(!validateEdits())return;
  enableRyzen();
  if(settings)registerShortcut(&ui.before.game);
+}
+static void queryStartup(void){
+ if(startupEdit())return;
+ ui.startupStatus=STARTUP_STATUS();
+ ui.startupSaved=ui.startupWanted=ui.startupStatus==S_OK;
+}
+static BOOL commitStartup(int change){
+ HRESULT hr=STARTUP_CHANGE(settings,change>0);
+ if(hr!=S_OK){
+  if(hr==HRESULT_FROM_WIN32(ERROR_CANCELLED))
+   lstrcpyW(ui.notice,L"Запрос Windows отменён. Автозапуск не изменён.");
+  else if(hr==HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
+   lstrcpyW(ui.notice,L"Это имя в Планировщике уже занято. Чужое задание оставлено без изменений.");
+  else wsprintfW(ui.notice,L"Не удалось изменить автозапуск. Проверьте права и Планировщик Windows. Код 0x%08X.",(DWORD)hr);
+  invalidateUI();return FALSE;
+ }
+ ui.startupSaved=ui.startupWanted=change>0;
+ ui.startupStatus=ui.startupSaved?S_OK:S_FALSE;
+ return TRUE;
 }
 static void saveSettings(void){
  if(!validateEdits())return;
@@ -122,6 +144,7 @@ static void showPage(int page){
  if(page!=PG_GAME)closeSample();
  if(page!=PG_PLACE)endTraySample();
  ui.page=page;ui.wheel=ui.wheelTarget=0;
+ if(page==PG_INPUT)queryStartup();
  if(page==PG_GAME)ui.previewTarget=2;
  if(page==PG_PLACE)ui.previewTarget=1;
  if(pickingFont()){initFamilies();selectCurrentFace();}
@@ -199,6 +222,8 @@ static void act(int id){
  case A_EXPORT:profileFile(TRUE);break;
  case A_LOAD:profileFile(FALSE);break;
  case A_SENSOR:saveWithSensor();break;
+ case A_STARTUP:if(SUCCEEDED(ui.startupStatus))ui.startupWanted=!ui.startupWanted;break;
+ case A_STARTUP_RETRY:queryStartup();break;
  default:handleIconAction(id);break;
  }
  }

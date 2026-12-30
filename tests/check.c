@@ -33,6 +33,7 @@ static LSTATUS WINAPI testWrite(HKEY key,LPCWSTR path,LPCWSTR name,DWORD type,LP
 }
 #define RegGetValueW testRead
 #define RegSetKeyValueW testWrite
+#include "startup-stub.h"
 #define wWinMain ApplicationMain
 #include "../src/main.c"
 #undef wWinMain
@@ -49,6 +50,7 @@ static void bmp(Surface *s,const WCHAR *name){
 }
 #include "validate.h"
 #include "icons.h"
+#include "startup.h"
 int wmain(int argc,WCHAR **argv){
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
@@ -81,5 +83,6 @@ int wmain(int argc,WCHAR **argv){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;testIcons();validate();closeSensors();DestroyIcon(icon);return 0;
+ data=actual;testIcons();testStartupDefinition();testStartupUi();validate();
+ closeSensors();testLoginReadiness();DestroyIcon(icon);return 0;
 }

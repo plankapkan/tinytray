@@ -138,6 +138,21 @@ static void pagePlace(void){
  int space=ui.live.dc?ui.tray.height+2-ui.live.h:ui.exampleVisible?ui.tray.height+2-ui.preview.h:32;
  slider(A_DY,x,y+304,w,L"По вертикали",&cfg.dy,-bound(space/2,0,16),bound((space+1)/2,0,16),L" пкс");
 }
+static void startupRow(int x,int y,int w){
+ int id=FAILED(ui.startupStatus)?A_STARTUP_RETRY:A_STARTUP;
+ if(isHot(id))box(x-7,y,w+14,38,7,UI_CARD);
+ txt(U_MED,x,y,w-154,38,UI_FG,L"Запускать с Windows",DT_LEFT);
+ if(id==A_STARTUP_RETRY){
+  button(id,x+w-136,y,136,36,L"Проверить ещё",FALSE);
+  hint(x,y+42,w,48,L"Не удалось проверить задание TinyTray в Планировщике Windows.");
+  return;
+ }
+ sw(id,x+w-36,y+9,ui.startupWanted);hit(id,x-7,y,w+14,38);
+ PCWSTR help=startupEdit()<0?L"Автозапуск отключится после сохранения. TinyTray продолжит работать до выхода.":
+  ui.startupSaved?L"При входе в вашу учётную запись TinyTray запускается с правами администратора для доступа к датчику Ryzen и ETW.":
+  L"Для доступа к датчику Ryzen и ETW TinyTray будет запускаться с правами администратора. Защищённая копия хранится в Program Files.";
+ hint(x,y+42,w,58,help);
+}
 static void pageInput(void){
  int modeFPS=frameMode(&cfg);
  unsigned sources=wantedSensors(&cfg);
@@ -167,28 +182,29 @@ static void pageInput(void){
  x=UI_SECOND;w=UI_R-x;
  section(x,y,w,L"Интервал опроса датчиков");
  chooser(A_PERIOD,x,y+35,w,periodNames[cfg.period]);
- hint(x,y+87,w,67,L"Редкие обновления снижают фоновую нагрузку. Для графика FPS используется отдельный интервал в одну секунду.");
- section(x,y+170,w,L"Состояние источников");
+ lineText(U_SMALL,x,y+80,w,UI_SUB,L"График FPS обновляется раз в секунду.");
+ section(x,y+119,w,L"Состояние источников");
  const WCHAR *names[]={L"FPS",L"Загрузка CPU",L"Температура CPU",L"Видеокарта",L"Оперативная память"};
  BOOL cpuTemp=(sources&S_TEMP)!=0;
  BOOL missingETW=modeFPS==QUALITY_FINE&&!session&&frameMode(&ui.before)==QUALITY_FINE&&traceError!=0;
  BOOL gpu=(sources&S_GPU_ALL)!=0,hasGpu=data.gpu>=0||data.gpuTemp>=0||data.vram>=0;
+ WCHAR temperature[180]={0};
+ if(cpuTemp&&data.cpuTemp>=0)wsprintfW(temperature,L"%s  ·  %d °C",tempSource[0]?tempSource:L"Данные доступны",data.cpuTemp);
  const WCHAR *states[]={
   !modeFPS?L"Отключено":modeFPS==QUALITY_FINE?(session?L"ETW + Windows":missingETW?L"Windows · ETW недоступен":L"ETW после сохранения"):L"Windows · WDDM",
   !(sources&(S_CPU|S_CORES))?L"Отключено":utility?L"Windows · PDH":L"Windows",
-  !cpuTemp?L"Отключено":data.cpuTemp>=0?(tempSource[0]?tempSource:L"Данные доступны"):sensor.state==RYZEN_NEEDS_ADMIN?L"Нужны права администратора":sensor.state==RYZEN_UNAVAILABLE?L"Датчик недоступен":L"Нет данных",
+  !cpuTemp?L"Отключено":data.cpuTemp>=0?temperature:sensor.state==RYZEN_NEEDS_ADMIN?L"Нужны права администратора":sensor.state==RYZEN_UNAVAILABLE?L"Датчик недоступен":L"Нет данных",
   !gpu?L"Отключено":hasGpu?L"NVIDIA":L"Нет данных",(sources&S_RAM)?L"Windows":L"Отключено"};
  for(int j=0;j<5;j++){
-  int top=y+199+j*30;
+  int top=y+150+j*29;
   lineText(U_TEXT,x,top,171,UI_FG,names[j]);
-  txt(U_SMALL,x+169,top,w-169,24,(j==0&&missingETW)||(j==2&&cpuTemp&&data.cpuTemp<0)||(j==3&&gpu&&!hasGpu)?UI_WARN:UI_SUB,states[j],DT_RIGHT);
+  if(j==2&&cpuTemp&&data.cpuTemp<0&&sensor.state==RYZEN_NEEDS_ADMIN)
+   button(A_SENSOR,x+w-234,top-1,234,26,L"Разрешить на этот запуск…",FALSE);
+  else txt(U_SMALL,x+169,top,w-169,24,(j==0&&missingETW)||(j==2&&cpuTemp&&data.cpuTemp<0)||(j==3&&gpu&&!hasGpu)?UI_WARN:UI_SUB,states[j],DT_RIGHT);
   if(j<4)rule(x,top+26,w);
  }
- if(cpuTemp&&data.cpuTemp<0&&sensor.state==RYZEN_NEEDS_ADMIN)button(A_SENSOR,x,y+355,w,37,L"Включить датчик Ryzen от администратора…",FALSE);
- else if(cpuTemp&&data.cpuTemp>=0){
-  WCHAR info[128];wsprintfW(info,L"Температура процессора    %d °C",data.cpuTemp);
-  lineText(U_MED,x,y+355,w,UI_LIME,info);
- }
+ rule(x,y+298,w);
+ startupRow(x,y+304,w);
 }
 static void pageGame(void){
  int x=UI_X,y=UI_Y,w=UI_COL;

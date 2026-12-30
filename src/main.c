@@ -1,4 +1,10 @@
 #include "common.h"
+#include "startup.h"
+#ifndef STARTUP_STATUS
+#define STARTUP_STATUS() startupTask(STARTUP_QUERY)
+#define STARTUP_CHANGE(owner,enable) changeStartup(owner,enable)
+#define STARTUP_LAUNCH() startupTask(STARTUP_RUN)
+#endif
 
 #define HOST_CLASS L"TinyTray.Owner.6"
 #define PANEL_CLASS L"TinyTray.Meter.6"
@@ -8,6 +14,7 @@
 #define OPEN_TRAY_MENU (WM_APP+14)
 #define TIMER_SENSORS 1
 #define TIMER_ATTACH 3
+#define TIMER_LOGIN 5
 
 static HINSTANCE instance;
 static HWND host,bar,panel,settings;
@@ -190,6 +197,8 @@ static BOOL elevate(BOOL open,BOOL fps){
     .lpVerb=L"runas",.lpFile=exe,.lpParameters=fps?(open?L"/fps-settings":L"/fps"):(open?L"/sensor-settings":L"/sensor"),.nShow=SW_SHOWNORMAL};
  return ShellExecuteExW(&req);
 }
+static int startupEdit(void);
+static BOOL commitStartup(int change);
 static BOOL saveRollbackPoint(void);
 static BOOL revertHistory(void);
 static BOOL commitSettings(void){
@@ -207,17 +216,17 @@ static BOOL commitSettings(void){
  committed=cleanProfile(&cfg);
  return TRUE;
 }
+static void rollbackSettings(const Config *before){
+ committed=*before;
+ if(!storeProfile(before))MessageBoxW(settings?settings:host,
+   L"Не удалось восстановить старый профиль. Новые параметры остались сохранёнными.",L"TinyTray",MB_OK|MB_ICONWARNING);
+ else if(settings&&!revertHistory())MessageBoxW(settings,L"Не удалось восстановить историю настроек.",L"TinyTray",MB_OK|MB_ICONWARNING);
+}
 static BOOL restartElevated(BOOL fps){
  // The elevated instance must see the new profile when it starts.
  Config before=committed;
  if(!commitSettings())return FALSE;
- if(!elevate(settings!=NULL,fps)){
-  committed=before;
-  if(!storeProfile(&before))MessageBoxW(settings?settings:host,
-    L"Не удалось восстановить старый профиль. Новые параметры остались сохранёнными.",L"TinyTray",MB_OK|MB_ICONWARNING);
-  else if(settings&&!revertHistory())MessageBoxW(settings,L"Не удалось восстановить историю настроек.",L"TinyTray",MB_OK|MB_ICONWARNING);
-  return FALSE;
- }
+ if(!elevate(settings!=NULL,fps)){rollbackSettings(&before);return FALSE;}
  if(settings)DestroyWindow(settings);
  DestroyWindow(host);return TRUE;
 }
@@ -235,7 +244,9 @@ static void sensorStatus(void){
  SetPropW(host,L"TinyTray.CPU.HResult",(HANDLE)(ULONG_PTR)(DWORD)sensor.status);
 }
 static BOOL applyConfig(BOOL prompt){
- BOOL hadTrace=session!=0,wantTrace=cfg.quality==QUALITY_FINE&&framesWanted();
+ int startup=settings?startupEdit():0;
+ BOOL relaunch=startup>0&&!elevated();
+ BOOL hadTrace=session!=0,wantTrace=cfg.quality==QUALITY_FINE&&framesWanted()&&!relaunch;
  if(wantTrace){
   if(!session)startTrace();
   if(!session && prompt){
@@ -249,9 +260,21 @@ static BOOL applyConfig(BOOL prompt){
    MessageBoxW(settings?settings:host,message,L"TinyTray",MB_OK|MB_ICONINFORMATION);return FALSE;
   }
  }
+ Config before=committed;
  if(!commitSettings()){
   if(!hadTrace&&session)stopTrace();
   return FALSE;
+ }
+ if(startup&&!commitStartup(startup)){
+  rollbackSettings(&before);
+  if(!hadTrace&&session)stopTrace();
+  return FALSE;
+ }
+ if(relaunch){
+  if(STARTUP_LAUNCH()==S_OK){
+   DestroyWindow(settings);DestroyWindow(host);return TRUE;
+  }
+  MessageBoxW(settings,L"Автозапуск сохранён. Не удалось запустить защищённую копию сейчас. Она запустится при следующем входе в Windows.",L"TinyTray",MB_OK|MB_ICONWARNING);
  }
  if(!wantTrace&&session)stopTrace();
  refreshSensors();sensorStatus();syncTimers();postRefresh();return TRUE;
@@ -274,6 +297,27 @@ static int trackMenu(HWND owner,HMENU menu,POINT pt){
 static HICON meterIcon(void){
  return (HICON)LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,
    GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_DEFAULTCOLOR);
+}
+// Explorer and PnP devices may be late at sign-in. Never change service
+// settings. Retry the missing sources for at most a minute, then stop.
+static int loginRetries;
+static BOOL waitingForRyzen(void){
+ return (sensorMask&S_TEMP)&&(sensor.state==RYZEN_UNAVAILABLE||sensor.state==RYZEN_BUSY);
+}
+static BOOL waitingForLogin(void){
+ if(waitingForRyzen()||((sensorMask&S_GPU_ALL)&&!dev)||!bar||!IsWindow(bar))return TRUE;
+ if(mainIconActive)return FALSE;
+ for(int i=0;i<TI_COUNT;i++)if(sentIcons[i].active)return FALSE;
+ return TRUE;
+}
+static void retryLogin(void){
+ if(!loginRetries)return;
+ if(waitingForRyzen()&&(!sensor.device||!sensor.mutex))initRyzen();
+ if((sensorMask&S_GPU_ALL)&&!dev){closeNv();initNv();}
+ if(!bar||!IsWindow(bar))attach();
+ sample();sensorStatus();updateTrayIcons();
+ if(!--loginRetries||!waitingForLogin()){KillTimer(host,TIMER_LOGIN);loginRetries=0;}
+ postRefresh();
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  if(msg==restart&&restart){forgetTrayIcons();attach();postRefresh();return 0;}
@@ -302,6 +346,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_TIMER:
   if(h!=host)break;
   if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
+  if(w==TIMER_LOGIN){retryLogin();return 0;}
   if(w==TIMER_ATTACH)attach();
   else if(w==TIMER_SENSORS&&!tick())return 0;
   if(settings)updateSettings();postRefresh();return 0;
@@ -341,6 +386,23 @@ static BOOL restartPrevious(HWND old){
     &&PostMessageW(old,WM_CLOSE,0,0)&&WaitForSingleObject(process,5000)==WAIT_OBJECT_0;
  CloseHandle(process);return ok;
 }
+// Explicit setup for admin deployment. A regular launch never registers
+// a task, replaces files, closes an editor or interrupts a running game.
+static HRESULT setupAndStart(HWND old){
+ if(!elevated())return E_ACCESSDENIED;
+ HRESULT hr=startupTask(STARTUP_ENABLE);
+ if(hr!=S_OK)return hr;
+ if(old&&(FindWindowW(OVERLAY_CLASS,NULL)||!restartPrevious(old)))return HRESULT_FROM_WIN32(ERROR_BUSY);
+ return startupTask(STARTUP_RUN);
+}
+static HWND waitForOwner(void){
+ for(int i=0;i<100;i++){
+  HWND window=FindWindowW(HOST_CLASS,NULL);
+  if(window)return window;
+  Sleep(50);
+ }
+ return NULL;
+}
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  instance=inst;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -348,6 +410,20 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  BOOL sensors=!lstrcmpiW(args,L"/sensor")||!lstrcmpiW(args,L"/sensor-settings");
  BOOL open=!lstrcmpiW(args,L"/settings")||!lstrcmpiW(args,L"/fps-settings")||!lstrcmpiW(args,L"/sensor-settings");
  HWND old=FindWindowW(HOST_CLASS,NULL);
+ if(!lstrcmpW(args,L"/startup-install"))return (int)setupAndStart(old);
+ if(!wcsncmp(args,L"/startup-",9))return (int)startupWorker(args);
+ BOOL login=!lstrcmpW(args,STARTUP_ARGS);
+ if(login){
+  if(!elevated())return ERROR_ACCESS_DENIED;
+  // A non-elevated settings window may still be closing after Save.
+  for(int n=0;old&&n<100&&IsWindow(old);n++)Sleep(50);
+  if(FindWindowW(HOST_CLASS,NULL))return 0;
+  old=NULL;
+ }
+ if(!old&&(!*args||!lstrcmpiW(args,L"/settings"))&&!elevated()&&STARTUP_LAUNCH()==S_OK){
+  old=waitForOwner();
+  if(old&&!open)return 0;
+ }
  if(old&&!lstrcmpiW(args,L"/restart")){
   if(!restartPrevious(old))return 2;
   old=FindWindowW(HOST_CLASS,NULL);
@@ -375,10 +451,17 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  host=CreateWindowExW(WS_EX_TOOLWINDOW,HOST_CLASS,L"TinyTray",WS_POPUP,0,0,1,1,NULL,NULL,inst,NULL);
  if(!host){stopTrace();closeSensors();return 1;}
  restart=RegisterWindowMessageW(L"TaskbarCreated");
+ if(elevated()){
+  // Only accept the two parameter-free notifications from Explorer and a
+  // second normal launch. Settings and privilege changes require local UI.
+  ChangeWindowMessageFilterEx(host,OPEN_SETTINGS,MSGFLT_ALLOW,NULL);
+  if(restart)ChangeWindowMessageFilterEx(host,restart,MSGFLT_ALLOW,NULL);
+ }
  ni.hWnd=host;ni.uID=1;ni.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;ni.uCallbackMessage=TRAY_EVENT;
  startShortcut();
  updateTrayIcons();
  sensorStatus();attach();syncTimers();frames();postRefresh();if(open)openSettings();
+ if(login&&waitingForLogin()&&SetTimer(host,TIMER_LOGIN,2000,NULL))loginRetries=30;
  MSG msg;while(GetMessageW(&msg,NULL,0,0)>0){
   if(settings && uiKey(&msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);
  }

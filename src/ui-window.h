@@ -80,13 +80,15 @@ static void drawFocus(void){
 static void footer(void){
  box(0,UI_BOTTOM,UI_W,UI_H-UI_BOTTOM,0,UI_PANEL);rule(0,UI_BOTTOM,UI_W);
  int x=UI_X;
- BOOL changed=memcmp(&cfg,&ui.before,sizeof cfg)!=0;
+ BOOL changed=changedSettings();
  if(ui.trying){
   button(A_UNDO,x,UI_BOTTOM+13,202,39,L"Отменить примерку",FALSE);
   x+=218;
  }
  PCWSTR status=ui.notice[0]?ui.notice:traySample?L"Образец на панели виден 10 секунд. Esc вернёт текущие данные.":
   ui.sampleWindow?L"Образец на экране в масштабе 1:1. Нажмите Esc, чтобы скрыть.":ui.trying?L"После сохранения прежний вид останется в истории.":
+  startupEdit()>0?L"При сохранении TinyTray настроит запуск с правами администратора.":
+  startupEdit()<0?L"Нажмите «Сохранить», чтобы отключить автозапуск.":
   changed?L"Изменения видны сразу. Нажмите «Сохранить», чтобы оставить их.":
   L"Esc  —  отмена      ·      Ctrl + Enter  —  сохранить";
  RECT r={x,UI_BOTTOM+8,UI_R-304,UI_H-8};

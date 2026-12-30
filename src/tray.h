@@ -1,6 +1,6 @@
 // Notification icon and the taskbar strip share one native context menu.
 enum { MENU_VISIBILITY=3, MENU_FPS, MENU_ETW, MENU_EXIT, MENU_SETTINGS,
-       MENU_RYZEN=9, MENU_GAME, MENU_STOP_GAME, MENU_ICONS };
+       MENU_RYZEN=9, MENU_GAME, MENU_STOP_GAME, MENU_ICONS, MENU_STARTUP };
 static BOOL editingBlocked(void){
  return settings&&(ui.modal||!IsWindowEnabled(settings));
 }
@@ -12,6 +12,11 @@ static void trayCommand(int id){
  }
  if(id==MENU_SETTINGS){openSettings();return;}
  if(id==MENU_ICONS){openIconSettings(-1);return;}
+ if(id==MENU_STARTUP){
+  openSettings();
+  if(settings){showPage(PG_INPUT);ui.focus=FAILED(ui.startupStatus)?A_STARTUP_RETRY:A_STARTUP;ui.keyboard=TRUE;invalidateUI();}
+  return;
+ }
  if(id==MENU_VISIBILITY){
   if(settings){act(A_PANEL_ENABLE);return;}
   Config before=cfg;cfg.tray.panel^=1;
@@ -20,7 +25,7 @@ static void trayCommand(int id){
  }
  if(id==MENU_GAME){openGameSettings();return;}
  if(id==MENU_EXIT){
-  if(settings&&(ui.trying||memcmp(&cfg,&ui.before,sizeof cfg))){
+  if(settings&&(ui.trying||changedSettings())){
    openSettings();
    if(MessageBoxW(settings,L"Выйти из TinyTray без сохранения изменений?",
       L"TinyTray",MB_YESNO|MB_DEFBUTTON2|MB_ICONWARNING)!=IDYES)return;
@@ -69,6 +74,7 @@ static void showMenu(void){
  AppendMenuW(m,edit|(fine?MF_CHECKED:0),MENU_ETW,L"Покадровый режим ETW…");
  if(sensor.state==RYZEN_NEEDS_ADMIN)AppendMenuW(m,edit,MENU_RYZEN,L"Включить датчик Ryzen от администратора…");
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
+ AppendMenuW(m,edit,MENU_STARTUP,L"Автозапуск с Windows…");
  AppendMenuW(m,edit,MENU_EXIT,L"Выход");
  SetForegroundWindow(host);
  trayCommand(trackMenu(host,m,pt));

@@ -18,6 +18,7 @@ static int WINAPI countWarning(HWND window,LPCWSTR message,LPCWSTR title,UINT fl
 #define RegSetKeyValueW denyWrite
 #define MessageBoxW countWarning
 #define GetForegroundWindow() activeFixture
+#include "startup-stub.h"
 #define wWinMain ApplicationMain
 #include "../src/main.c"
 #undef wWinMain
@@ -182,6 +183,7 @@ static LRESULT CALLBACK observePopup(HWND h,UINT msg,WPARAM w,LPARAM l){
   ASSERT_OK(IsMenu(menu)&&GetMenuItemCount(menu)>=7);
   ASSERT_OK(GetMenuState(menu,MENU_VISIBILITY,MF_BYCOMMAND)!=(UINT)-1);
   ASSERT_OK(GetMenuState(menu,MENU_EXIT,MF_BYCOMMAND)!=(UINT)-1);
+  ASSERT_OK(GetMenuState(menu,MENU_STARTUP,MF_BYCOMMAND)!=(UINT)-1);
   if(repeatedClick){
    repeatedClick=FALSE;
    PostMessageW(h,TRAY_EVENT,FIRST_METRIC_ID,WM_RBUTTONUP);
@@ -239,6 +241,12 @@ static void testTray(void){
  trayClick(MENU_VISIBILITY);ASSERT_OK(!cfg.tray.panel&&settings==editor);
  trayClick(MENU_VISIBILITY);ASSERT_OK(cfg.tray.panel&&settings==editor);
  int writes=saveFailures;
+ trayClick(MENU_STARTUP);UpdateWindow(settings);
+ ASSERT_OK(ui.page==PG_INPUT&&which(A_STARTUP).id&&ui.focus==A_STARTUP&&!startupEdit());
+ clickControl(A_STARTUP);ASSERT_OK(startupEdit()==1&&changedSettings()&&!setupWrites);
+ clickControl(A_TAB+PG_ICONS);trayClick(MENU_STARTUP);UpdateWindow(settings);
+ ASSERT_OK(ui.page==PG_INPUT&&startupEdit()==1&&!setupWrites);
+ clickControl(A_STARTUP);ASSERT_OK(!startupEdit()&&!setupWrites&&!setupRuns);
  ShowWindow(settings,SW_MINIMIZE);pump(35);ASSERT_OK(IsIconic(settings));
  trayClick(MENU_ICONS);UpdateWindow(settings);
  ASSERT_OK(!IsIconic(settings)&&ui.page==PG_ICONS&&which(A_TRAY_ENABLE).id);
@@ -267,7 +275,7 @@ static void testTray(void){
  clickControl(A_TAB+PG_PLACE);
  ASSERT_OK(saveFailures==writes&&!memcmp(&cfg,&draft,sizeof cfg));
  SetWindowLongPtrW(host,GWLP_WNDPROC,(LONG_PTR)previousHostProc);
- puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, per-icon marks and superscripts, Windows font and FPS/ETW trial OK");
+ puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, per-icon marks, startup draft, Windows font and FPS/ETW trial OK");
 }
 static void settingsFlow(void){
  Config initial=cfg;
