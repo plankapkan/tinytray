@@ -98,6 +98,49 @@ static void testUnitImages(void){
  dropSurface(&sheet);dropSurface(&plain);dropSurface(&with);
  puts("Native unit images: Celsius, Fahrenheit, percent, GHz (Latin/Cyrillic), FPS and missing readings OK");
 }
+// HICON and the settings preview take different paths through GDI. A
+// premultiplied bitmap passed directly to CreateIconIndirect can look
+// correct at opaque centres while losing contrast on every curved edge.
+static void testIconParity(void){
+ const int sizes[]={12,16,18,20,24,32,48,64};
+ const COLORREF backgrounds[]={RGB(34,37,42),RGB(240,241,245)};
+ const COLORREF colors[]={RGB(0,255,0),RGB(24,66,100),RGB(237,172,212)};
+ const IconUnit units[]={IU_NONE,IU_DEGREE,IU_C};
+ const BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+ Surface raw={0},pair={0};
+ int cases=0,worst=0;
+ cfg=preset(0);
+ for(int j=0;j<COUNT(sizes);j++){
+  int n=sizes[j];
+  CHECK(surface(&pair,2*n,n));
+  for(int kind=MARK_NONE;kind<MARK_COUNT;kind++)for(int k=0;k<MARK_WEIGHTS;k++){
+   NumberMark mark={kind,k,RGB(242,70,42)};
+   for(int t=0;t<COUNT(units);t++)for(int outline=0;outline<=1;outline++){
+    cfg.tray.font.outline=outline;
+    CHECK(numberPixels(&raw,n,L"54",colors[t],mark,units[t]));
+    HICON icon=numberIcon(n,L"54",colors[t],mark,units[t]);CHECK(icon);
+    for(int side=0;side<COUNT(backgrounds);side++){
+     fill(pair.dc,0,0,2*n,n,backgrounds[side]);
+     CHECK(DrawIconEx(pair.dc,0,0,icon,n,n,0,NULL,DI_NORMAL));
+     CHECK(AlphaBlend(pair.dc,n,0,n,n,raw.dc,0,0,n,n,blend));
+     GdiFlush();
+     for(int y=0;y<n;y++)for(int x=0;x<n;x++){
+      const DWORD *pixel=pair.bits+pair.w*y+x;
+      for(int shift=0;shift<24;shift+=8){
+       int a=(pixel[0]>>shift)&255,b=(pixel[n]>>shift)&255;
+       worst=max(worst,abs(a-b));
+      }
+     }
+     cases++;
+    }
+    CHECK(DestroyIcon(icon));
+   }
+  }
+ }
+ dropSurface(&pair);dropSurface(&raw);
+ printf("HICON vs settings on two backgrounds: %d comparisons, largest RGB difference %d/255\n",cases,worst);
+ CHECK(worst<=2); // Allow integer rounding at both blend steps.
+}
 static void testUnitPlacement(void){
  cfg=preset(0);
  cfg.tray.units=TI_BIT(TI_COUNT)-1;
@@ -488,7 +531,7 @@ static void testIconUI(void){
 static void testIcons(void){
  Config config=cfg,prior=ui.before;Metrics metrics=data;
  int scale=ui.scale,width=ui.width;
- cfg=preset(0);testIconImages();testUnitImages();testUnitPlacement();testMarkWeights();testMarkerVisibility();testNumberCost();
+ cfg=preset(0);testIconImages();testUnitImages();testIconParity();testUnitPlacement();testMarkWeights();testMarkerVisibility();testNumberCost();
  testIconMigrations();testOldTrayHistory(V8_SIZE);testOldTrayHistory(V9_SIZE);testNotificationState();testIconSelection();testIconUI();
  cfg=config;data=metrics;ui.before=prior;ui.width=width;ui.scale=scale;
  ui.iconFonts=FALSE;ui.iconIndex=0;showPage(PG_PLACE);selectCurrentFace();drawSettings();

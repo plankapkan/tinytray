@@ -201,8 +201,19 @@ static HICON numberIcon(int size,PCWSTR text,COLORREF color,NumberMark marker,Ic
  if(!numberPixels(&pixels,size,text,color,marker,unit))return NULL;
  BYTE transparent[NUMBER_MAX*NUMBER_MAX/8]={0};
  int stride=((size+15)/16)*2;
- for(int y=0;y<size;y++)for(int x=0;x<size;x++)
-  if(!(pixels.bits[y*size+x]>>24))transparent[y*stride+x/8]|=(BYTE)(0x80>>(x%8));
+ // The settings preview uses premultiplied BGRA for AlphaBlend.
+ // Convert to straight alpha only at the HICON boundary, otherwise
+ // DrawIconEx attenuates the antialiased edges a second time.
+ for(int y=0;y<size;y++)for(int x=0;x<size;x++){
+  DWORD *pixel=&pixels.bits[y*size+x],v=*pixel,a=v>>24;
+  if(!a)transparent[y*stride+x/8]|=(BYTE)(0x80>>(x%8));
+  else if(a<255){
+   DWORD r=(((v>>16)&255)*255+a/2)/a;
+   DWORD g=(((v>>8)&255)*255+a/2)/a;
+   DWORD b=((v&255)*255+a/2)/a;
+   *pixel=(a<<24)|(r<<16)|(g<<8)|b;
+  }
+ }
  HBITMAP mask=CreateBitmap(size,size,1,1,transparent);
  SelectObject(pixels.dc,pixels.original);
  ICONINFO info={.fIcon=TRUE,.hbmMask=mask,.hbmColor=pixels.bitmap};
