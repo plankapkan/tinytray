@@ -1,0 +1,138 @@
+// An antialiased digit atlas is built lazily. Small icons change often, so
+// keep coverage bytes, never per-reading fonts, HICONs or device contexts.
+#define NUMBER_MAX 64
+typedef struct {int width;BYTE pixels[64*64];} NumberGlyph;
+static NumberGlyph numberGlyphs[13];
+static NumberFont atlasFont;
+static int glyphHeight;
+static BOOL buildAtlas(PCWSTR face,int weight){
+ static const WCHAR chars[]=L"0123456789.-k";
+ enum { CELL=104, HEIGHT=120 };
+ Surface mask={0};
+ if(!surface(&mask,CELL*COUNT(numberGlyphs),HEIGHT))return FALSE;
+ HFONT font=makeFont(face,68,weight);
+ if(!font){dropSurface(&mask);return FALSE;}
+ HGDIOBJ old=SelectObject(mask.dc,font);
+ SetTextColor(mask.dc,RGB(255,255,255));
+ PatBlt(mask.dc,0,0,mask.w,HEIGHT,BLACKNESS);
+ int top=HEIGHT,bottom=0,left[COUNT(numberGlyphs)],wide=0;
+ for(int k=0;k<COUNT(numberGlyphs);k++){
+  RECT bounds={k*CELL,0,(k+1)*CELL,HEIGHT};
+  ExtTextOutW(mask.dc,bounds.left+12,4,ETO_CLIPPED,&bounds,chars+k,1,NULL);
+ }
+ GdiFlush();
+ BOOL ok=TRUE;
+ for(int k=0;k<COUNT(numberGlyphs);k++){
+  int x0=(k+1)*CELL,x1=k*CELL;
+  for(int y=0;y<HEIGHT;y++)for(int x=k*CELL;x<(k+1)*CELL;x++)
+   if(mask.bits[y*mask.w+x]&255){
+    x0=min(x0,x);x1=max(x1,x+1);
+    top=min(y,top);bottom=max(y+1,bottom);
+   }
+  if(x0>=x1){ok=FALSE;break;}
+  left[k]=x0;numberGlyphs[k].width=x1-x0;
+  wide=max(wide,x1-x0);
+ }
+ // Unusual fonts may extend past the em square. Keep all glyphs on one
+ // baseline, including the decimal point, and bound every atlas write.
+ if(ok){
+  int height=bottom-top,scale=max(64,max(height,wide));
+  glyphHeight=max(1,MulDiv(height,64,scale));
+  for(int k=0;k<COUNT(numberGlyphs);k++){
+   NumberGlyph *g=&numberGlyphs[k];
+   int width=g->width;g->width=max(1,MulDiv(width,64,scale));
+   for(int y=0;y<glyphHeight;y++)for(int x=0;x<g->width;x++)
+    g->pixels[y*64+x]=(BYTE)mask.bits[(top+y*height/glyphHeight)*mask.w+left[k]+x*width/g->width];
+  }
+ }
+ SelectObject(mask.dc,old);DeleteObject(font);dropSurface(&mask);
+ return ok;
+}
+static BOOL makeDigits(void){
+ const NumberFont *font=&cfg.tray.font;
+ if(glyphHeight&&atlasFont.weight==font->weight&&!lstrcmpW(atlasFont.face,font->face))return TRUE;
+ glyphHeight=0;
+ if(!buildAtlas(font->face,font->weight)&&!buildAtlas(L"Arial",700))return FALSE;
+ atlasFont=*font;
+ return TRUE;
+}
+static BOOL sameNumberFont(const NumberFont *a,const NumberFont *b){
+ return a->weight==b->weight&&a->percent==b->percent&&a->outline==b->outline&&
+        !lstrcmpW(a->face,b->face);
+}
+static BOOL sameMark(const IconStyle *a,const IconStyle *b){
+ return a->mark==b->mark&&(!a->mark||a->marker==b->marker);
+}
+static int numberGlyph(WCHAR c){
+ return c>='0'&&c<='9'?c-'0':c=='.'?10:c=='-'?11:12;
+}
+// Average subpixel coverage in the destination pixel. A thin contrasting
+// outline keeps the same foreground color readable on light and dark trays.
+static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const IconStyle *style){
+ int n=lstrlenW(label);
+ if(size<12||size>NUMBER_MAX||n<1||n>4||!makeDigits()||!surface(out,size,size))return FALSE;
+ BYTE coverage[NUMBER_MAX*NUMBER_MAX]={0};
+ int width=0,space=5;
+ for(int j=0;j<n;j++)width+=numberGlyphs[numberGlyph(label[j])].width+(j?space:0);
+ int mark=style?style->mark:MARK_NONE;
+ int band=mark==MARK_NONE?0:mark==MARK_LEFT||mark==MARK_RIGHT?max(2,size/6):max(1,size/10);
+ int pad=max(1,size/24),percent=cfg.tray.font.percent;
+ int maxW=MulDiv(size-2*pad,percent,100);
+ int w=min(maxW,max(1,MulDiv(width,maxW,glyphHeight)));
+ int margin=n==3&&label[1]!='.'?max(2,size/8):max(1,size/10);
+ int h=max(1,MulDiv(size-band-2*margin,percent,100));
+ int xStart=(size-w)/2,yStart=(size-band-h)/2+(mark==MARK_TOP?band:0);
+ int advance=0;
+ for(int j=0;j<n;j++){
+  const NumberGlyph *g=&numberGlyphs[numberGlyph(label[j])];
+  int left=MulDiv(advance,w*16,width),right=MulDiv(advance+g->width,w*16,width);
+  for(int y=0;y<h;y++)for(int x=left/16;x<(right+15)/16;x++){
+   unsigned sum=0;
+   for(int v=0;v<4;v++){
+    int sy=(y*8+v*2+1)*glyphHeight/(h*8);
+    for(int u=0;u<4;u++){
+     int at=x*16+u*4+2-left;
+     if(at>=0&&at<right-left)sum+=g->pixels[sy*64+at*g->width/(right-left)];
+    }
+   }
+   int i=(yStart+y)*size+xStart+x;
+   coverage[i]=(BYTE)min(255,coverage[i]+(sum+8)/16);
+  }
+  advance+=g->width+space;
+ }
+ int r=GetRValue(color),g=GetGValue(color),b=GetBValue(color);
+ BOOL light=(r*3+g*6+b)<1100;
+ GdiFlush();
+ for(int y=0;y<size;y++)for(int x=0;x<size;x++){
+  int i=y*size+x,a=coverage[i],nearby=0;
+  if(cfg.tray.font.outline)for(int ty=max(0,y-1);ty<=min(size-1,y+1);ty++)
+   for(int tx=max(0,x-1);tx<=min(size-1,x+1);tx++)nearby=max(nearby,coverage[ty*size+tx]);
+  int edge=nearby*(255-a)*135/(255*255);
+  int base=light?edge:0;
+  out->bits[i]=((DWORD)(a+edge)<<24)|((base+(r*a+127)/255)<<16)|
+               ((base+(g*a+127)/255)<<8)|(base+(b*a+127)/255);
+ }
+ if(band){
+  int y0=mark==MARK_TOP?0:size-band;
+  int start=mark==MARK_RIGHT?size-pad-band:pad;
+  int end=mark==MARK_LEFT?pad+band:size-pad;
+  COLORREF c=style->marker;
+  DWORD ink=0xff000000u|((DWORD)GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
+  for(int y=y0;y<y0+band;y++)for(int x=start;x<end;x++)out->bits[y*size+x]=ink;
+ }
+ return TRUE;
+}
+static HICON numberIcon(int size,PCWSTR text,COLORREF color,const IconStyle *style){
+ Surface pixels={0};
+ if(!numberPixels(&pixels,size,text,color,style))return NULL;
+ BYTE transparent[NUMBER_MAX*NUMBER_MAX/8]={0};
+ int stride=((size+15)/16)*2;
+ for(int y=0;y<size;y++)for(int x=0;x<size;x++)
+  if(!(pixels.bits[y*size+x]>>24))transparent[y*stride+x/8]|=(BYTE)(0x80>>(x%8));
+ HBITMAP mask=CreateBitmap(size,size,1,1,transparent);
+ SelectObject(pixels.dc,pixels.original);
+ ICONINFO info={.fIcon=TRUE,.hbmMask=mask,.hbmColor=pixels.bitmap};
+ HICON icon=mask?CreateIconIndirect(&info):NULL;
+ if(mask)DeleteObject(mask);dropSurface(&pixels);
+ return icon;
+}

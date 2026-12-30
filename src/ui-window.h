@@ -4,9 +4,9 @@ static int groupPage(int page){
  return page;
 }
 static void navigation(void){
- static const int order[]={PG_PLACE,PG_GAME,PG_METERS,PG_LOOK,PG_INPUT,PG_PROFILES};
- static const WCHAR *icons[]={L"\uE7F4",L"\uE7FC",L"\uE9D9",L"\uE790",L"\uE950",L"\uE8B7"};
- static const int widths[]={190,133,191,197,196,185};
+ static const int order[]={PG_PLACE,PG_ICONS,PG_GAME,PG_METERS,PG_LOOK,PG_INPUT,PG_PROFILES};
+ static const WCHAR *icons[]={L"\uE7F4",L"\uE71D",L"\uE7FC",L"\uE9D9",L"\uE790",L"\uE950",L"\uE8B7"};
+ static const int widths[]={173,136,122,163,178,171,149};
  int x=UI_X;
  rule(0,NAV_H-1,UI_W);
  for(int k=0;k<COUNT(order);k++){
@@ -15,7 +15,7 @@ static void navigation(void){
   BOOL active=page==groupPage(ui.page);
   COLORREF fg=active?UI_LIME:isHot(id)?UI_FG:UI_SUB;
   if(isHot(id))box(x+3,8,w-6,40,6,UI_CARD);
-  int pad=(k==COUNT(order)-1?37:21)+(w-widths[k])/2;
+  int pad=(k==COUNT(order)-1?21:13)+(w-widths[k])/2;
   txt(U_ICON,x+pad,0,24,NAV_H,fg,icons[k],DT_CENTER);
   txt(U_MED,x+pad+33,0,w-pad-35,NAV_H,fg,pages[page],DT_LEFT);
   if(active)box(x+pad,NAV_H-3,w-pad*2,3,1,UI_LIME);
@@ -43,10 +43,9 @@ static void headings(void){
   const int order[]={PG_LOOK,PG_FONTS,PG_COLOR};
   const WCHAR *names[]={L"Общее",L"Шрифты",L"Цвета"};
   subpages(order,names,3);
- }else{
-  txt(U_TITLE,UI_X,y,480,38,UI_FG,page==PG_GAME?L"Игровой оверлей":
-   page==PG_PLACE?L"Размещение и размер":L"Источники показателей",DT_LEFT);
- }
+ }else if(page==PG_GAME)modeSwitch(A_GAME_ENABLE,y,L"Игровой оверлей",cfg.game.enabled);
+ else if(page==PG_PLACE)modeSwitch(A_PANEL_ENABLE,y,L"Строка на панели задач",cfg.tray.panel);
+ else txt(U_TITLE,UI_X,y,480,38,UI_FG,L"Источники показателей",DT_LEFT);
  int right=UI_R;
  if(page==PG_GAME||page==PG_PLACE){
   BOOL showing=page==PG_GAME?ui.sampleWindow!=NULL:traySample;
@@ -106,11 +105,12 @@ static void drawSettingsPart(BOOL previewOnly){
  int saved=SaveDC(ui.dc);
  SetMapMode(ui.dc,MM_ANISOTROPIC);SetWindowExtEx(ui.dc,UI_W,UI_H,NULL);SetViewportExtEx(ui.dc,w,h,NULL);
  if(previewOnly){
-  if(ui.page!=PG_PROFILES)drawPreview();
+  if(ui.page==PG_ICONS)drawIconValues();
+  else if(ui.page!=PG_PROFILES)drawPreview();
  }else{
   ui.count=0;box(0,0,UI_W,UI_H,0,UI_BG);
   navigation();
-  if(ui.page!=PG_PROFILES){drawPreview();headings();}
+  if(ui.page!=PG_PROFILES&&ui.page!=PG_ICONS){drawPreview();headings();}
   else{ui.sampleValid=FALSE;ui.tray=slot();ui.baseTray=slotAt(0,0);ui.bounds=previewBounds();}
   switch(ui.page){
    case PG_METERS:pageMeters();break;
@@ -122,6 +122,7 @@ static void drawSettingsPart(BOOL previewOnly){
    case PG_INPUT:pageInput();break;
    case PG_PROFILES:pageProfiles();break;
    case PG_GAME:pageGame();break;
+   case PG_ICONS:pageIcons();break;
   }
   footer();drawFocus();
  }

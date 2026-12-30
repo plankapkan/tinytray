@@ -8,6 +8,18 @@ static BOOL readHistory(void){
  StyleHistory h={0};
  LSTATUS rc=RegGetValueW(HKEY_CURRENT_USER,regPath,historyName,RRF_RT_REG_BINARY,NULL,&h,&n);
  if(rc==ERROR_FILE_NOT_FOUND||rc==ERROR_PATH_NOT_FOUND){ui.history=(StyleHistory){0};return TRUE;}
+ // Earlier releases stored each timestamp followed by the 984-byte profile.
+ if(rc==ERROR_SUCCESS&&n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)&&
+    h.count>=0&&h.count<=HISTORY_COUNT){
+  StyleHistory expanded={.count=h.count};
+  for(int i=0;i<h.count;i++){
+   const BYTE *entry=(const BYTE*)&h+sizeof(int)+i*(sizeof(FILETIME)+V7_SIZE);
+   memcpy(&expanded.items[i].time,entry,sizeof(FILETIME));
+   memcpy(&expanded.items[i].config,entry+sizeof(FILETIME),V7_SIZE);
+   if(!decodeConfig(&expanded.items[i].config,V7_SIZE,FALSE))rc=ERROR_INVALID_DATA;
+  }
+  h=expanded;n=sizeof h;
+ }
  BOOL ok=rc==ERROR_SUCCESS&&n==sizeof h&&h.count>=0&&h.count<=HISTORY_COUNT;
  for(int i=0;ok&&i<h.count;i++)ok=valid(&h.items[i].config);
  if(!ok){ui.historyError=TRUE;ui.history=(StyleHistory){0};return FALSE;}
@@ -45,7 +57,7 @@ static Config styleConfig(int index){
  Config c=preset(index);
  const Config *base=&cfg;
  // Styles do not change the shortcut, monitor placement or data source.
- c.game=base->game;
+ c.game=base->game;c.tray=base->tray;
  c.side=base->side;c.dx=base->dx;c.dy=base->dy;c.lines=base->lines;c.limit=base->limit;
  c.period=base->period;c.quality=base->quality;c.selection=base->selection;
  lstrcpynW(c.application,base->application,COUNT(c.application));

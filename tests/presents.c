@@ -2,6 +2,8 @@
 #define COBJMACROS
 #include "../src/common.h"
 #include <d3d11.h>
+static BOOL stripNeeded(const Config *c){return c->tray.panel;}
+static BOOL iconPickerVisible(void){return FALSE;}
 int wmain(int argc,WCHAR **argv){
  BOOL fixture=argc>1&&!lstrcmpW(argv[1],L"--overlay");
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

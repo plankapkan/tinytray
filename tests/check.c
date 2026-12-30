@@ -3,6 +3,10 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shellapi.h>
+// Use genuine HICONs but keep all notification changes off the user's desktop.
+static BOOL WINAPI recordNotification(DWORD op,PNOTIFYICONDATAW entry);
+#define Shell_NotifyIconW recordNotification
 typedef struct {DWORD n;BYTE bytes[8192];} TestValue;
 static TestValue testProfile,testHistory;
 static int registryWrites;
@@ -44,11 +48,12 @@ static void bmp(Surface *s,const WCHAR *name){
  if(!ok){fwprintf(stderr,L"Cannot write preview %ls\n",name);exit(32);}
 }
 #include "validate.h"
+#include "icons.h"
 int wmain(int argc,WCHAR **argv){
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
  if(!icon){fprintf(stderr,"Missing app icon\n");return 2;}
- DestroyIcon(icon);
+ ni.hIcon=icon;
  cfg=preset(0);
  initSensors();sample();openDisplay();Sleep(1050);sample();
  wprintf(L"%d%% %d%%  %d %d  GPU %d %d %d/%d RAM %d/%d T %d\n",data.cpu,data.peak,data.clock,data.fastest,data.gpu,data.gpuTemp,data.vram,data.vramTotal,data.ram,data.ramTotal,data.cpuTemp);
@@ -72,8 +77,9 @@ int wmain(int argc,WCHAR **argv){
  }
  ui.width=windowWidth(3440,110);ui.scale=110;
  for(int i=0;i<PG_COUNT;i++){
+  if(i==PG_ICONS){cfg.tray.enabled=1;cfg.tray.selected|=TI_BIT(TI_GPU)|TI_BIT(TI_RAM);ui.before=cfg;}
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;validate();closeSensors();return 0;
+ data=actual;testIcons();validate();closeSensors();DestroyIcon(icon);return 0;
 }

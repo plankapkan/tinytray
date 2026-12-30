@@ -5,21 +5,28 @@
 #define OPEN_SETTINGS (WM_APP+10)
 #define UPDATE_PANEL (WM_APP+11)
 #define TRAY_EVENT (WM_APP+12)
+#define OPEN_TRAY_MENU (WM_APP+14)
 #define TIMER_SENSORS 1
 #define TIMER_ATTACH 3
 
 static HINSTANCE instance;
 static HWND host,bar,panel,settings;
-static BOOL hidden,menuBusy,renderPending,traySample;
+static BOOL menuBusy,reopenMenu,renderPending,traySample;
 static Surface picture;
 static NOTIFYICONDATAW ni={.cbSize=sizeof(ni)};
 static HWINEVENTHOOK barHook;
 static UINT restart;
 static int timerStep,sensorElapsed,frameElapsed;
-static BOOL trackFrames;
+static BOOL trackFrames,panelRequested;
 static Config committed;
+static BOOL wantPanel(void){return cfg.tray.panel||traySample;}
+static BOOL stripNeeded(const Config *c){
+ return c->tray.panel||traySample||(gameWindow&&c->game.enabled)||(settings&&!IsIconic(settings));
+}
+static void syncTimers(void);
 static void sensorStatus(void);
 static void openGameSettings(void);
+static void openIconSettings(int index);
 static void shortcutPressed(void);
 static void openSettings(void);
 static void updateSettings(void);
@@ -37,6 +44,15 @@ static void CALLBACK moved(HWINEVENTHOOK hook,DWORD ev,HWND wnd,LONG obj,LONG ch
  if(wnd==bar && obj==OBJID_WINDOW)postRefresh();
 }
 static void attach(void){
+ panelRequested=wantPanel();
+ if(!panelRequested){
+  KillTimer(host,TIMER_ATTACH);
+  if(barHook){UnhookWinEvent(barHook);barHook=NULL;}
+  if(panel)DestroyWindow(panel);
+  dropSurface(&picture);
+  bar=FindWindowW(L"Shell_TrayWnd",NULL);
+  return;
+ }
  if(panel && IsWindow(panel))return;
  bar=FindWindowW(L"Shell_TrayWnd",NULL);
  if(bar)panel=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_LAYERED,PANEL_CLASS,L"TinyTray",
@@ -93,17 +109,25 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  }
  return TRUE;
 }
+#include "tray-icons.h"
 #include "overlay.h"
 static POINT trayPoint(Slot area,int w,int h){
  return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
 }
 static void refresh(void){
+ if(host&&panelRequested!=wantPanel())attach();
  if(settings)syncPreviewBounds();
- if(sensorMask!=wantedSensors(&cfg)){refreshSensors();sensorStatus();}
+ BOOL hardwareBefore=sensorMask!=0;
+ if(sensorMask!=wantedSensors(&cfg)){
+  refreshSensors();sensorStatus();
+  if(settings)updateSettings();
+ }
+ if(trackFrames!=framesWanted()||hardwareBefore!=(sensorMask!=0)||(!settings&&!trackFrames&&session))syncTimers();
+ updateTrayIcons();
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
  if(!panel)return;
  RECT r;
- if((hidden&&!traySample)||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
+ if((!cfg.tray.panel&&!traySample)||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
   if(IsWindowVisible(panel))ShowWindow(panel,SW_HIDE);
   return;
  }
@@ -123,13 +147,24 @@ static void refresh(void){
 }
 static void syncTimers(void){
  // One wake-up and one paint for coincident FPS and hardware samples.
+ BOOL wasTracking=trackFrames;
  trackFrames=framesWanted();
+ if(trackFrames&&!wasTracking){
+  if(!displayMonitor)openDisplay();
+  if(!settings&&committed.quality==QUALITY_FINE&&!session)startTrace();
+ }
  BOOL hardware=wantedSensors(&cfg)!=0;
  timerStep=trackFrames?(hardware?min(periods[cfg.period],1000):1000):periods[cfg.period];
  sensorElapsed=frameElapsed=0;
  if(trackFrames||hardware)SetTimer(host,TIMER_SENSORS,timerStep,NULL);
  else KillTimer(host,TIMER_SENSORS);
- if(!trackFrames)setTarget(0);
+ if(!trackFrames){
+  if(target)setTarget(0);
+  if(session){
+   if(settings)traceProcess(0);
+   else stopTrace();
+  }
+ }
 }
 static BOOL tick(void){
  BOOL changed=FALSE;
@@ -189,7 +224,7 @@ static BOOL restartElevated(BOOL fps){
 static void enableRyzen(void){
  if(sensor.state!=RYZEN_NEEDS_ADMIN)return;
  Config before=cfg;
- cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;
+ if(!(iconSensors(&cfg)&S_TEMP)){cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;}
  if(!restartElevated(FALSE))cfg=before;
 }
 static void sensorStatus(void){
@@ -221,51 +256,30 @@ static BOOL applyConfig(BOOL prompt){
  if(!wantTrace&&session)stopTrace();
  refreshSensors();sensorStatus();syncTimers();postRefresh();return TRUE;
 }
-static void showMenu(void){
- if(menuBusy)return;
- if(settings){openSettings();return;}
+// A second tray click can arrive inside TrackPopupMenu's modal loop.
+// Unwind that loop first, including when a settings drop-down owns it.
+static int trackMenu(HWND owner,HMENU menu,POINT pt){
  menuBusy=TRUE;
- HMENU m=CreatePopupMenu();POINT pt;GetCursorPos(&pt);
- AppendMenuW(m,0,7,L"Настройки…");SetMenuDefaultItem(m,7,FALSE);
- WCHAR key[72],item[120];
- if(hud.keyId)shortcutName(key,hud.mods,hud.key);
- else lstrcpyW(key,hud.keyError?L"Сочетание занято":L"Выкл.");
- wsprintfW(item,L"Оверлей в игре…\t%s",key);
- AppendMenuW(m,0,10,item);
- if(gameWindow)AppendMenuW(m,0,11,L"Выключить оверлей в игре");
- AppendMenuW(m,MF_SEPARATOR,0,NULL);
- AppendMenuW(m,0,3,hidden?L"Показать строку":L"Скрыть строку");
- AppendMenuW(m,MF_SEPARATOR,0,NULL);
- AppendMenuW(m,cfg.quality!=QUALITY_OFF&&cfg.enabled[BLOCK_FPS]?MF_CHECKED:0,4,L"Показывать FPS");
- AppendMenuW(m,session?MF_CHECKED:0,5,L"Покадровый режим ETW…");
- if(sensor.state==RYZEN_NEEDS_ADMIN)AppendMenuW(m,0,9,L"Включить датчик Ryzen от администратора…");
- AppendMenuW(m,MF_SEPARATOR,0,NULL);
- AppendMenuW(m,0,6,L"Выход");
- SetForegroundWindow(host);
- int id=TrackPopupMenu(m,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,host,NULL);
- DestroyMenu(m);PostMessageW(host,WM_NULL,0,0);menuBusy=FALSE;
- Config before=cfg;
- if(id==3){hidden=!hidden;postRefresh();return;}
- if(id==9){enableRyzen();return;}
- if(id==4){
-  cfg.quality=cfg.quality!=QUALITY_OFF && cfg.enabled[BLOCK_FPS]?QUALITY_OFF:QUALITY_OS;
-  cfg.enabled[BLOCK_FPS]=1;
+ int id=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,owner,NULL);
+ menuBusy=FALSE;
+ DestroyMenu(menu);
+ if(host)PostMessageW(host,WM_NULL,0,0);
+ if(reopenMenu){
+  reopenMenu=FALSE;
+  if(host)PostMessageW(host,OPEN_TRAY_MENU,0,0);
+  return 0;
  }
- if(id==5){cfg.quality=session?QUALITY_OS:QUALITY_FINE;cfg.enabled[BLOCK_FPS]=1;}
- if(id==6){DestroyWindow(host);return;}
- if(id==7){openSettings();return;}
- if(id==10){openGameSettings();return;}
- if(id==11){stopGame();return;}
- if(id && !applyConfig(TRUE)){cfg=before;postRefresh();}
+ return id;
 }
 static HICON meterIcon(void){
  return (HICON)LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,
    GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_DEFAULTCOLOR);
 }
 static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
- if(msg==restart&&restart){attach();Shell_NotifyIconW(NIM_ADD,&ni);postRefresh();return 0;}
+ if(msg==restart&&restart){forgetTrayIcons();attach();postRefresh();return 0;}
  switch(msg){
  case OPEN_SETTINGS:openSettings();return 0;
+ case OPEN_TRAY_MENU:showMenu();return 0;
  case WM_HOTKEY:
   if(h==host&&hud.keyId&&w==(WPARAM)hud.keyId&&HIWORD(l)==hud.key&&(LOWORD(l)&~MOD_NOREPEAT)==hud.mods)
    shortcutPressed();
@@ -274,11 +288,17 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   hud.pending=FALSE;if(gameWindow)updateGame(GetForegroundWindow(),FALSE);if(settings)syncPreviewBounds();return 0;
  case UPDATE_PANEL:renderPending=FALSE;refresh();return 0;
  case TRAY_EVENT:
-  if(l==WM_RBUTTONUP)showMenu();else if(l==WM_LBUTTONUP)openSettings();return 0;
+  if(LOWORD(l)==WM_RBUTTONUP||LOWORD(l)==WM_CONTEXTMENU)showMenu();
+  else if(LOWORD(l)==WM_LBUTTONUP||LOWORD(l)==NIN_KEYSELECT){
+   if(w>=FIRST_METRIC_ID&&w<FIRST_METRIC_ID+TI_COUNT)openIconSettings((int)w-FIRST_METRIC_ID);
+   else openSettings();
+  }
+  return 0;
  case WM_RBUTTONUP:showMenu();return 0;
  case WM_LBUTTONUP:PostMessageW(host,OPEN_SETTINGS,0,0);return 0;
  case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
- case WM_DISPLAYCHANGE:openDisplay();prevTime=0;postRefresh();return 0;
+ case WM_DISPLAYCHANGE:if(trackFrames)openDisplay();prevTime=0;postRefresh();return 0;
+ case WM_SETTINGCHANGE:case WM_DPICHANGED:postRefresh();return 0;
  case WM_TIMER:
   if(h!=host)break;
   if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
@@ -289,18 +309,19 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_DESTROY:
   if(h!=host){
    if(panel==h)panel=NULL;
-   if(host)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
+   if(host&&panelRequested)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
   }
   shutdownOverlay();
   if(barHook)UnhookWinEvent(barHook);
   if(settings)DestroyWindow(settings);
-  Shell_NotifyIconW(NIM_DELETE,&ni);
+  removeTrayIcons();
   host=NULL;if(panel)DestroyWindow(panel);
   PostQuitMessage(0);return 0;
  }
  return DefWindowProcW(h,msg,w,l);
 }
 #include "settings.h"
+#include "tray.h"
 // Explicit local restart for in-place upgrades. Do not retire a different
 // installation, a process with a settings window, or a changing window owner.
 static BOOL restartPrevious(HWND old){
@@ -337,8 +358,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
   if(IsWindow(old)){PostMessageW(old,OPEN_SETTINGS,0,0);return 0;}
  }
  loadConfig();committed=cfg;
- if(sensors){cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;}
- if(capture){cfg.quality=QUALITY_FINE;cfg.enabled[BLOCK_FPS]=1;}
+ if(sensors&&!(iconSensors(&cfg)&S_TEMP)){cfg.enabled[BLOCK_CPU]=1;cfg.show[O_CPUTEMP]=1;}
+ if(capture){cfg.quality=QUALITY_FINE;if(!(selectedIcons(&cfg)&TI_FRAMES))cfg.enabled[BLOCK_FPS]=1;}
  initSensors();if(framesWanted())openDisplay();sample();
  if(cfg.quality==QUALITY_FINE&&framesWanted()){
   startTrace();
@@ -356,7 +377,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  restart=RegisterWindowMessageW(L"TaskbarCreated");
  ni.hWnd=host;ni.uID=1;ni.uFlags=NIF_ICON|NIF_TIP|NIF_MESSAGE;ni.uCallbackMessage=TRAY_EVENT;
  startShortcut();
- Shell_NotifyIconW(NIM_ADD,&ni);
+ updateTrayIcons();
  sensorStatus();attach();syncTimers();frames();postRefresh();if(open)openSettings();
  MSG msg;while(GetMessageW(&msg,NULL,0,0)>0){
   if(settings && uiKey(&msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);

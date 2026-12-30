@@ -42,9 +42,16 @@ static WCHAR targetName[MAX_PATH];
 static DWORD prevFrames;
 static LONGLONG prevTime;
 static volatile LONG target;
+static BOOL stripFrames(const Config *c){
+ return c->quality&&c->enabled[BLOCK_FPS]&&
+  (c->show[O_FPS]||c->show[O_FG]||c->show[O_EXTREMA]||c->show[O_HISTORY]);
+}
 static BOOL framesWanted(void){
- return cfg.enabled[BLOCK_FPS]&&cfg.quality!=QUALITY_OFF&&
-   (cfg.show[O_FPS]||cfg.show[O_FG]||cfg.show[O_EXTREMA]||cfg.show[O_HISTORY]);
+ if(cfg.quality==QUALITY_OFF)return FALSE;
+ unsigned icons=selectedIcons(&cfg);
+ if(icons&TI_BIT(TI_FPS))return TRUE;
+ if((icons&TI_BIT(TI_GENERATED))&&cfg.quality==QUALITY_FINE)return TRUE;
+ return stripNeeded(&cfg)&&stripFrames(&cfg);
 }
 static void syncDisplay(HWND window){
  HMONITOR screen=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);

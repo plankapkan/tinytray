@@ -19,6 +19,8 @@
 #include <limits.h>
 typedef unsigned long long U64;
 #include "options.h"
+static BOOL stripNeeded(const Config *c);
+static BOOL iconPickerVisible(void);
 #include "ryzen.h"
 #include "telemetry.h"
 #include "present.h"

@@ -22,6 +22,53 @@ static BOOL gameKeyAllowed(int mods,int key){
  return (mods&(MOD_CONTROL|MOD_ALT))&&((key>='A'&&key<='Z')||(key>='0'&&key<='9')||(key>=VK_NUMPAD0&&key<=VK_NUMPAD9)
         ||key==VK_OEM_3||key==VK_OEM_MINUS||key==VK_OEM_PLUS||key==VK_SPACE);
 }
+// Keep notification IDs and bits stable across upgrades. The last two
+// symbols use the same frame stream as the panel and in-game overlay.
+enum { TI_CPU_TEMP, TI_GPU_TEMP, TI_CPU, TI_GPU, TI_RAM, TI_VRAM, TI_PEAK,
+       TI_CLOCK, TI_FPS, TI_GENERATED, TI_COUNT };
+enum { TINT_FIXED, TINT_CPU, TINT_GPU, TINT_USAGE };
+enum { MARK_NONE, MARK_TOP, MARK_BOTTOM, MARK_LEFT, MARK_RIGHT, MARK_COUNT };
+#define TI_BIT(i) (1u<<(i))
+#define TI_TEMPS (TI_BIT(TI_CPU_TEMP)|TI_BIT(TI_GPU_TEMP))
+#define TI_FRAMES (TI_BIT(TI_FPS)|TI_BIT(TI_GENERATED))
+typedef struct {
+ int mode,warm,hot;
+ COLORREF fixed,level[3];
+ int mark;
+ COLORREF marker;
+} IconStyle;
+typedef struct {
+ WCHAR face[LF_FACESIZE];
+ int weight,percent,outline;
+} NumberFont;
+typedef struct {
+ int panel,enabled,appIcon;
+ unsigned selected;
+ IconStyle style[TI_COUNT];
+ NumberFont font;
+} TrayOptions;
+static BOOL percentMetric(int i){return i>=TI_CPU&&i<=TI_PEAK;}
+static int maxThreshold(int i,int mode){
+ return mode==TINT_USAGE&&i!=TI_CPU&&i!=TI_PEAK?100:120;
+}
+static NumberFont defaultNumberFont(void){
+ return (NumberFont){L"Arial",700,100,1};
+}
+static TrayOptions trayDefaults(void){
+ TrayOptions t={.panel=1,.appIcon=1,.selected=TI_TEMPS};
+ t.font=defaultNumberFont();
+ const COLORREF colors[TI_COUNT]={
+  RGB(142,237,182),RGB(123,209,255),RGB(252,214,124),RGB(133,233,163),RGB(209,171,255),
+  RGB(103,217,232),RGB(253,183,120),RGB(238,240,245),RGB(255,176,168),RGB(255,119,153)};
+ for(int i=0;i<TI_COUNT;i++){
+  t.style[i]=(IconStyle){i==TI_CPU_TEMP?TINT_CPU:i==TI_GPU_TEMP?TINT_GPU:TINT_FIXED,
+   i==TI_GPU_TEMP?65:70,i==TI_GPU_TEMP?80:85,colors[i],
+   {colors[i],RGB(255,197,86),RGB(255,95,98)},
+   i==TI_CPU_TEMP?MARK_BOTTOM:i==TI_GPU_TEMP?MARK_TOP:MARK_NONE,
+   i==TI_CPU_TEMP?RGB(255,209,94):colors[i]};
+ }
+ return t;
+}
 typedef struct {
  DWORD version;
  int enabled[BLOCKS], order[BLOCKS], show[OPTIONS];
@@ -34,7 +81,9 @@ typedef struct {
  WCHAR titleFace[LF_FACESIZE];
  int titleWeight,valueWeight,storedOpacity;
  GameOptions game;
+ TrayOptions tray;
 } Config;
+static unsigned selectedIcons(const Config *c){return c->tray.enabled?c->tray.selected:0;}
 
 static Config cfg;
 static const WCHAR regPath[]=L"Software\\TinyTray";
@@ -45,7 +94,9 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x54540007u
+#define CONFIG_VERSION 0x54540008u
+#define V7_SIZE offsetof(Config,tray)
+_Static_assert(V7_SIZE==984,"v7 profile compatibility");
 #define V6_SIZE offsetof(Config,game)
 _Static_assert(V6_SIZE==948,"v6 profile compatibility");
 #define V5_SIZE offsetof(Config,titleFace)
@@ -73,7 +124,7 @@ static Config preset(int type){
   c.show[O_FPS]=c.show[O_CPU]=c.show[O_GPU]=c.show[O_MEMPERCENT]=1;
   c.show[O_LABEL]=c.show[O_SEP]=c.show[O_BOLD]=1;
  }
- c.game=gameDefaults(c.fontSize);
+ c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();
  return c;
 }
 static BOOL valid(const Config *p){
@@ -85,6 +136,18 @@ static BOOL valid(const Config *p){
   seen|=1u<<p->order[j];
  }
  if(seen!=15)return FALSE;
+ if((unsigned)p->tray.panel>1||(unsigned)p->tray.enabled>1||(unsigned)p->tray.appIcon>1||
+    p->tray.selected>=TI_BIT(TI_COUNT)||(p->tray.enabled&&!p->tray.selected))return FALSE;
+ const NumberFont *font=&p->tray.font;
+ if(!font->face[0]||font->face[LF_FACESIZE-1]||font->percent<70||font->percent>100||
+    (unsigned)font->outline>1||(font->weight!=400&&font->weight!=600&&font->weight!=700&&font->weight!=900))return FALSE;
+ for(int i=0;i<TI_COUNT;i++){
+  const IconStyle *s=&p->tray.style[i];
+  if((unsigned)s->mode>TINT_USAGE||(s->mode==TINT_USAGE&&!percentMetric(i))||
+     s->warm<1||s->warm>=s->hot||s->hot>maxThreshold(i,s->mode)||s->fixed>0xffffff||
+     (unsigned)s->mark>=MARK_COUNT||s->marker>0xffffff)return FALSE;
+  for(int j=0;j<3;j++)if(s->level[j]>0xffffff)return FALSE;
+ }
  for(int j=0;j<OPTIONS;j++)if((unsigned)p->show[j]>1)return FALSE;
  for(int j=0;j<COLORS;j++)if(p->color[j]>0xffffff)return FALSE;
  #define RANGE(n,lo,hi) (p->n>=(lo)&&p->n<=(hi))
@@ -112,8 +175,11 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
   }
  }else if(n==V6_SIZE && c->version==0x54540006u){
   c->version=CONFIG_VERSION;
+ }else if(n==V7_SIZE&&c->version==0x54540007u){
+  c->version=CONFIG_VERSION;
  }else if(n!=sizeof(*c))return FALSE;
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
+ if(n<=V7_SIZE)c->tray=trayDefaults();
  return valid(c);
 }
 static void setTransparent(BOOL transparent){
@@ -134,6 +200,7 @@ static Config cleanProfile(const Config *profile){
  eraseTail(c.application,COUNT(c.application));
  eraseTail(c.face,COUNT(c.face));
  eraseTail(c.titleFace,COUNT(c.titleFace));
+ eraseTail(c.tray.font.face,COUNT(c.tray.font.face));
  return c;
 }
 static BOOL storeProfile(const Config *profile){

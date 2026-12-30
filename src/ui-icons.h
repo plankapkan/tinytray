@@ -1,0 +1,244 @@
+// An independent editor for numeric notification icons. All settings are
+// part of the same draft as the taskbar and game, including color ranges.
+static const COLORREF quickInks[]={
+ RGB(245,247,252),RGB(142,237,182),RGB(123,209,255),RGB(209,171,255),
+ RGB(254,152,196),RGB(255,111,108),RGB(255,197,86),RGB(227,235,121)};
+#define ICON_STEP 40
+#define ICON_AREA_END 656
+static void colorDialog(COLORREF *target){
+ static COLORREF custom[16];
+ CHOOSECOLORW choice={.lStructSize=sizeof choice,.hwndOwner=settings,.rgbResult=*target,
+    .lpCustColors=custom,.Flags=CC_RGBINIT|CC_FULLOPEN};
+ if(ChooseColorW(&choice))*target=choice.rgbResult;
+}
+static void openIconSettings(int index){
+ if(settings&&ui.modal){SetForegroundWindow(GetLastActivePopup(settings));return;}
+ openSettings();if(!settings)return;
+ if(index>=0&&index<TI_COUNT){ui.iconIndex=index;ui.iconFonts=FALSE;}
+ showPage(PG_ICONS);invalidateUI();
+}
+static BOOL handleIconAction(int id){
+ TrayOptions *t=&cfg.tray;
+ IconStyle *style=&t->style[ui.iconIndex];
+ if(id==A_PANEL_ENABLE){
+  endTraySample();t->panel^=1;
+ }else if(id==A_TRAY_ENABLE){
+  t->enabled^=1;
+  if(!t->selected&&t->enabled)t->selected=TI_TEMPS;
+ }else if(id==A_MAIN_ICON)t->appIcon^=1;
+ else if(id==A_ONLY_ICONS_GAME){
+  endTraySample();t->panel=0;t->enabled=1;cfg.game.enabled=1;
+  if(!t->selected)t->selected=TI_TEMPS;
+  WCHAR key[72];shortcutName(key,cfg.game.modifiers,cfg.game.key);
+  wsprintfW(ui.notice,L"Строка скрыта. В игре нажмите %s, чтобы показать оверлей.",key);
+ }else if(id==A_ICON_VIEW||id==A_ICON_VIEW+1){
+  ui.iconFonts=id==A_ICON_VIEW+1;
+  if(ui.iconFonts){initFamilies();selectCurrentFace();}
+ }else if(id==A_NUM_RESET){
+  t->font=defaultNumberFont();selectCurrentFace();
+ }else if(id==A_NUM_OUTLINE)t->font.outline^=1;
+ else if(id>=A_NUM_WEIGHT&&id<A_NUM_WEIGHT+COUNT(weights))t->font.weight=weights[id-A_NUM_WEIGHT];
+ else if(id>=A_MARK&&id<A_MARK+MARK_COUNT)style->mark=id-A_MARK;
+ else if(id==A_MARK_COLOR)colorDialog(&style->marker);
+ else if(id>=A_ICON_PICK&&id<A_ICON_PICK+TI_COUNT)ui.iconIndex=id-A_ICON_PICK;
+ else if(id>=A_ICON_TOGGLE&&id<A_ICON_TOGGLE+TI_COUNT){
+  ui.iconIndex=id-A_ICON_TOGGLE;
+  t->selected^=TI_BIT(ui.iconIndex);
+  if(!t->selected)t->enabled=0;
+  else if(t->selected&TI_BIT(ui.iconIndex))t->enabled=1;
+ }else if(id>=A_TINT&&id<A_TINT+4){
+  int mode=id-A_TINT;
+  if(mode!=TINT_USAGE||percentMetric(ui.iconIndex)){
+   style->mode=mode;
+   style->hot=min(style->hot,maxThreshold(ui.iconIndex,mode));
+   style->warm=min(style->warm,style->hot-1);
+  }
+ }else if(id==A_FIXED)colorDialog(&style->fixed);
+ else if(id>=A_LEVEL&&id<A_LEVEL+3)colorDialog(&style->level[id-A_LEVEL]);
+ else if(id>=A_SWATCH&&id<A_SWATCH+COUNT(quickInks))style->fixed=quickInks[id-A_SWATCH];
+ else return FALSE;
+ return TRUE;
+}
+static void makeIconSamples(void){
+ int side=bound(sc(22),12,NUMBER_MAX);
+ BOOL newFont=!sameNumberFont(&ui.iconCache.font,&cfg.tray.font);
+ for(int i=0;i<TI_COUNT;i++){
+  IconReading next=iconReading(i,&data);
+  IconReading *old=&ui.readings[i];
+  Surface *s=&ui.numbers[i];
+  const IconStyle *style=&cfg.tray.style[i];
+  if(s->w!=side||lstrcmpW(old->digits,next.digits)||old->color!=next.color||
+     newFont||!sameMark(&ui.iconCache.style[i],style))
+   if(!numberPixels(s,side,next.digits,next.color,style))dropSurface(s);
+  *old=next;
+ }
+ ui.iconCache=cfg.tray;
+}
+static void drawNumber(int i,int x,int y){
+ Surface *s=&ui.numbers[i];
+ if(s->dc)blendSample(s,sc(x),sc(y),s->w,s->h);
+}
+static void drawIconValues(void){
+ makeIconSamples();
+ const TrayOptions *t=&cfg.tray;
+ int x=UI_X,w=UI_COL;
+ // This single preview mirrors the taskbar density and uses the real readings.
+ box(x,129,UI_R-x,62,9,UI_PANEL);
+ txt(U_MED,x+20,129,218,62,UI_FG,L"Предпросмотр",DT_LEFT);
+ txt(U_SMALL,x+168,129,264,62,t->enabled?UI_LIME:UI_SUB,
+    t->enabled?L"Значки включены":L"Так будет после включения",DT_LEFT);
+ int pos=UI_R-27;
+ SYSTEMTIME clock;GetLocalTime(&clock);
+ WCHAR time[16];wsprintfW(time,L"%02d:%02d",clock.wHour,clock.wMinute);
+ txt(U_SM_BOLD,pos-57,129,57,62,UI_FG,time,DT_RIGHT);
+ txt(U_ICON,pos-89,129,24,62,UI_FG,L"\uE767",DT_CENTER);
+ txt(U_ICON,pos-119,129,24,62,UI_FG,L"\uE701",DT_CENTER);
+ txt(U_SMALL,pos-175,129,48,62,UI_FG,L"РУС",DT_CENTER);
+ pos-=209;
+ BOOL any=FALSE;
+ for(int i=TI_COUNT-1;i>=0;i--)if(t->selected&TI_BIT(i)){
+  if(i==TI_GENERATED&&ui.readings[i].value<0)continue;
+  drawNumber(i,pos,149);pos-=38;any=TRUE;
+ }
+ if((t->appIcon||!any)&&ni.hIcon){
+  int saved=SaveDC(ui.dc);SetMapMode(ui.dc,MM_TEXT);
+  DrawIconEx(ui.dc,sc(pos),sc(149),ni.hIcon,sc(22),sc(22),0,NULL,DI_NORMAL);
+  RestoreDC(ui.dc,saved);pos-=38;
+ }
+ txt(U_ICON,pos-5,129,30,62,UI_SUB,L"\uE70E",DT_CENTER);
+ if(ui.iconFonts)return;
+ for(int i=0;i<TI_COUNT;i++){
+  int top=ICON_LIST_Y+ICON_STEP*i;
+  COLORREF base=i==ui.iconIndex?UI_ACCENT:isHot(A_ICON_PICK+i)||isHot(A_ICON_TOGGLE+i)?UI_CARD:UI_BG;
+  box(x+9,top+3,31,32,0,base);
+  drawNumber(i,x+13,top+8);
+  int right=x+w-70,left=x+266;
+  box(left,top+3,right-left,32,0,base);
+  txt(U_SMALL,left,top,right-left,38,ui.readings[i].value<0?UI_LOW:UI_SUB,ui.readings[i].detail,DT_RIGHT);
+ }
+}
+static void levelSwatch(int i,int x,int y,int w,COLORREF color,PCWSTR text){
+ int id=A_LEVEL+i;
+ outline(x,y,w,44,7,isHot(id)?UI_LIME:UI_EDGE,UI_CARD);
+ box(x+13,y+11,22,22,5,color);
+ txt(U_SM_BOLD,x+47,y,w-52,44,UI_FG,text,DT_LEFT);
+ hit(id,x,y,w,44);
+}
+static void fontExamples(int x,int y,int w){
+ // Draw at the actual Shell size on both themes. The values stay still so
+ // a user comparing typefaces isn't distracted by changing measurements.
+ int side=bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX);
+ int half=(w-12)/2;
+ const WCHAR *examples[]={L"63",L"49",L"8",L"100",L"144"};
+ const int metrics[]={TI_CPU_TEMP,TI_GPU_TEMP,TI_GPU,TI_RAM,TI_FPS};
+ Metrics m={.cpuTemp=63,.gpuTemp=49};
+ Surface out={0};
+ int count=bound(sc(half-20)/(side+4),1,COUNT(examples));
+ box(x,y,half,60,8,RGB(34,37,42));
+ box(x+half+12,y,half,60,8,RGB(235,238,244));
+ for(int j=0;j<count;j++){
+  int i=metrics[j];
+  const IconStyle *style=&cfg.tray.style[i];
+  COLORREF ink=readingColor(style,&m,_wtoi(examples[j]));
+  if(!numberPixels(&out,side,examples[j],ink,style))continue;
+  for(int k=0;k<2;k++){
+   int left=x+k*(half+12)+10+(2*j+1)*(half-20)/(2*count);
+   blendSample(&out,sc(left)-side/2,sc(y+30)-side/2,side,side);
+  }
+ }
+ dropSurface(&out);
+}
+static void pageNumberFont(void){
+ familyList(ICON_LIST_Y);
+ int x=UI_SECOND,w=UI_COL;
+ NumberFont *font=&cfg.tray.font;
+ const WCHAR *names[]={L"Обычный",L"Средний",L"Жирный",L"Максимум"};
+ section(x,ICON_LIST_Y,w,L"Общий шрифт значков");
+ txt(U_TEXT,x+220,ICON_LIST_Y,w-220,24,UI_LIME,font->face,DT_RIGHT);
+ segments(A_NUM_WEIGHT,x,289,w,40,names,COUNT(names),weightId(font->weight));
+ slider(A_NUM_SIZE,x,348,w,L"Размер цифр",&font->percent,70,100,L"%");
+ if(isHot(A_NUM_OUTLINE))box(x-7,410,w+14,38,6,UI_CARD);
+ txt(U_TEXT,x,410,w-64,38,UI_FG,L"Контрастный контур",DT_LEFT);
+ sw(A_NUM_OUTLINE,x+w-36,419,font->outline);hit(A_NUM_OUTLINE,x-7,410,w+14,38);
+ rule(x,464,w);
+ section(x,483,w,L"Образцы в масштабе 1:1");
+ fontExamples(x,522,w);
+ button(A_NUM_RESET,x,604,208,38,L"Сбросить вид цифр",FALSE);
+ hint(UI_X,654,UI_COL,46,L"Крутите колесо мыши, нажимайте ↑ и ↓ или введите название.");
+ hint(x,654,w,46,L"Шрифт строки можно изменить в разделе «Оформление».");
+}
+static void pageIcons(void){
+ TrayOptions *t=&cfg.tray;
+ modeSwitch(A_TRAY_ENABLE,74,L"Значки в трее",t->enabled);
+ button(A_ONLY_ICONS_GAME,UI_R-220,74,220,38,L"Только значки и игра",FALSE);
+ int right=UI_R-252;
+ if(isHot(A_MAIN_ICON))box(right-231,74,238,38,6,UI_CARD);
+ txt(U_TEXT,right-231,74,180,38,UI_FG,L"Значок TinyTray",DT_RIGHT);
+ sw(A_MAIN_ICON,right-36,83,t->appIcon);hit(A_MAIN_ICON,right-231,74,238,38);
+ int x=UI_X,w=UI_COL;
+ const WCHAR *tabs[]={L"Показатели",L"Шрифт и размер"};
+ segments(A_ICON_VIEW,x,204,332,38,tabs,2,ui.iconFonts);
+ if(ui.iconFonts){pageNumberFont();drawIconValues();return;}
+ for(int i=0;i<TI_COUNT;i++){
+  int top=ICON_LIST_Y+ICON_STEP*i,id=A_ICON_PICK+i;
+  BOOL selected=ui.iconIndex==i,on=(t->selected&TI_BIT(i))!=0;
+  if(selected||isHot(id)||isHot(A_ICON_TOGGLE+i))
+   box(x,top,w,38,7,selected?UI_ACCENT:UI_CARD);
+  txt(U_TEXT,x+49,top,216,38,selected?UI_LIME:UI_FG,metricNames[i],DT_LEFT);
+  sw(A_ICON_TOGGLE+i,x+w-47,top+9,on);
+  hit(id,x,top,w-61,38);hit(A_ICON_TOGGLE+i,x+w-61,top,61,38);
+ }
+ x=UI_SECOND;
+ int i=ui.iconIndex;
+ IconStyle *s=&t->style[i];
+ section(x,211,w,metricNames[i]);
+ const WCHAR *modes[]={L"Вручную",L"По °C CPU",L"По °C GPU",L"По нагрузке"};
+ BOOL source=(i==TI_FPS||i==TI_GENERATED||i==TI_CPU_TEMP||i==TI_GPU_TEMP);
+ if(source&&metricValue(i,&data)<0)button(A_GO_INPUT,x+w-182,205,182,35,L"Проверить источник",FALSE);
+ else txt(U_SMALL,x+w-159,211,159,24,UI_SUB,L"Цвет цифр",DT_RIGHT);
+ segments(A_TINT,x,253,w,39,modes,percentMetric(i)?4:3,s->mode);
+ if(s->mode==TINT_FIXED){
+  lineText(U_TEXT,x,316,w,UI_FG,L"Постоянный цвет");
+  for(int j=0;j<COUNT(quickInks);j++){
+   int a=x+j*43,key=A_SWATCH+j;
+   if(s->fixed==quickInks[j]||isHot(key))
+    outline(a,351,36,36,9,s->fixed==quickInks[j]?UI_FG:UI_LOW,UI_BG);
+   box(a+5,356,26,26,6,quickInks[j]);hit(key,a,350,37,38);
+  }
+  outline(x+w-157,350,157,38,7,isHot(A_FIXED)?UI_LIME:UI_EDGE,UI_CARD);
+  box(x+w-145,359,20,20,5,s->fixed);
+  txt(U_SM_BOLD,x+w-113,350,106,38,UI_FG,L"Свой цвет…",DT_LEFT);
+  hit(A_FIXED,x+w-157,350,157,38);
+  hint(x,414,w,56,L"Для автоматической окраски выберите датчик температуры. Пороги и цвета можно задать отдельно для каждого значка.");
+ }else{
+  BOOL load=s->mode==TINT_USAGE;PCWSTR unit=load?L"%":L" °C";
+  int maximum=maxThreshold(i,s->mode);
+  slider(A_WARM,x,303,w,L"Первый порог",&s->warm,1,maximum,unit);
+  slider(A_HOT,x,364,w,L"Второй порог",&s->hot,1,maximum,unit);
+  int sw=(w-20)/3;
+  WCHAR labels[3][32];
+  wsprintfW(labels[0],L"до %d%s",s->warm,unit);
+  if(s->warm+1==s->hot)wsprintfW(labels[1],L"%d%s",s->warm,unit);
+  else wsprintfW(labels[1],L"%d–%d%s",s->warm,s->hot-1,unit);
+  wsprintfW(labels[2],L"от %d%s",s->hot,unit);
+  for(int j=0;j<3;j++)levelSwatch(j,x+j*(sw+10),431,sw,s->level[j],labels[j]);
+  BOOL missing=(s->mode==TINT_CPU&&data.cpuTemp<0)||(s->mode==TINT_GPU&&data.gpuTemp<0);
+  lineText(U_SMALL,x,483,w,missing?UI_WARN:UI_SUB,
+    missing?L"Нет данных температуры. Используется постоянный цвет.":L"Нажмите на диапазон, чтобы выбрать цвет.");
+ }
+ rule(x,520,w);
+ section(x,541,w,L"Метка датчика");
+ if(s->mark){
+  outline(x+w-157,533,157,38,7,isHot(A_MARK_COLOR)?UI_LIME:UI_EDGE,UI_CARD);
+  box(x+w-145,542,20,20,5,s->marker);
+  txt(U_SM_BOLD,x+w-113,533,106,38,UI_FG,L"Цвет метки…",DT_LEFT);
+  hit(A_MARK_COLOR,x+w-157,533,157,38);
+ }
+ const WCHAR *positions[]={L"Нет",L"Сверху",L"Снизу",L"•  Слева",L"Справа  •"};
+ segments(A_MARK,x,582,w,39,positions,COUNT(positions),s->mark);
+ hint(x,637,w,55,L"У каждого значка своя метка. Её цвет остаётся прежним при любой температуре.");
+ drawIconValues();
+ hint(UI_X,667,UI_COL+32,30,t->appIcon?
+  L"Чтобы видеть значок у часов, перетащите его из меню под стрелкой.":
+  L"Когда чисел нет, обычный значок TinyTray возвращается.");
+}

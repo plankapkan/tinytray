@@ -116,7 +116,8 @@ static void pagePlace(void){
   slider(A_LIMIT,x,y+289,w,L"Ограничить до",&cfg.limit,96,max(2200,min(8192,max(room,cfg.limit))),L" пкс");
  }
  WCHAR help[190];
- if(room<96)lstrcpyW(help,L"На панели задач мало места. Попробуйте другую сторону.");
+ if(!cfg.tray.panel)lstrcpyW(help,L"Строка выключена. Включите её переключателем у заголовка или проверьте образец 1:1.");
+ else if(room<96)lstrcpyW(help,L"На панели задач мало места. Попробуйте другую сторону.");
  else if(ui.tray.alignRight!=cfg.side)
   wsprintfW(help,L"На выбранной стороне нет места. Строка появится %s, доступно %d пкс.",ui.tray.alignRight?L"у часов":L"слева от «Пуска»",room);
  else if(ui.exampleVisible&&ui.preview.fontSize<cfg.fontSize)
@@ -138,7 +139,7 @@ static void pagePlace(void){
  slider(A_DY,x,y+304,w,L"По вертикали",&cfg.dy,-bound(space/2,0,16),bound((space+1)/2,0,16),L" пкс");
 }
 static void pageInput(void){
- int modeFPS=shownFrameMode();
+ int modeFPS=frameMode(&cfg);
  unsigned sources=wantedSensors(&cfg);
  int x=UI_X,y=UI_Y,w=UI_COL;
  section(x,y,w,L"Режим FPS");
@@ -170,7 +171,7 @@ static void pageInput(void){
  section(x,y+170,w,L"Состояние источников");
  const WCHAR *names[]={L"FPS",L"Загрузка CPU",L"Температура CPU",L"Видеокарта",L"Оперативная память"};
  BOOL cpuTemp=(sources&S_TEMP)!=0;
- BOOL missingETW=modeFPS==QUALITY_FINE&&!session&&ui.before.enabled[BLOCK_FPS]&&ui.before.quality==QUALITY_FINE;
+ BOOL missingETW=modeFPS==QUALITY_FINE&&!session&&frameMode(&ui.before)==QUALITY_FINE&&traceError!=0;
  BOOL gpu=(sources&S_GPU_ALL)!=0,hasGpu=data.gpu>=0||data.gpuTemp>=0||data.vram>=0;
  const WCHAR *states[]={
   !modeFPS?L"Отключено":modeFPS==QUALITY_FINE?(session?L"ETW + Windows":missingETW?L"Windows · ETW недоступен":L"ETW после сохранения"):L"Windows · WDDM",
@@ -193,14 +194,13 @@ static void pageGame(void){
  int x=UI_X,y=UI_Y,w=UI_COL;
  const GameOptions *g=&cfg.game;
  section(x,y,w,L"Горячая клавиша");
- sw(A_GAME_ENABLE,x+w-36,y+2,g->enabled);hit(A_GAME_ENABLE,x,y,w,26);
  WCHAR key[72];shortcutName(key,g->modifiers,g->key);
  button(A_GAME_BIND,x,y+34,w-122,40,ui.recording?L"Нажмите сочетание…":key,ui.recording);
  button(A_GAME_RESET,x+w-112,y+34,112,40,L"Сбросить",FALSE);
  if(ui.recording){
   hint(x,y+86,w,58,L"Подойдут F1–F11, Insert, Home или сочетание с Ctrl, Shift либо Alt. Esc отменяет ввод.");
  }else if(!g->enabled){
-  hint(x,y+86,w,58,L"После сохранения TinyTray освободит сочетание и скроет оверлей. Строка в трее останется на месте.");
+  hint(x,y+86,w,58,L"Оверлей выключен. После сохранения горячая клавиша будет свободна.");
  }else if(hud.keyError&&!matchesKey(g)&&g->key==ui.before.game.key&&g->modifiers==ui.before.game.modifiers){
   lineText(U_MED,x,y+84,w,UI_WARN,L"Сочетание занято. Выберите другое.");
  }else{

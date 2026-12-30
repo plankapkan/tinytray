@@ -89,7 +89,7 @@ static void validateUX(void){
  ui.keyboard=ui.recording=FALSE;ui.previewTarget=1;ui.hot=ui.focus=ui.pressed=0;
  data=example(FALSE);data.fps=0;showPage(PG_PLACE);drawSettings();
  printf("Initial settings controls: %d\n",ui.count);
- CHECK(ui.count<=20&&!which(A_LOAD).id&&!which(A_EXPORT).id&&!which(A_LIMIT).id);
+ CHECK(ui.count<=21&&!which(A_LOAD).id&&!which(A_EXPORT).id&&!which(A_LIMIT).id);
  CHECK(ui.live.w>0&&ui.preview.w>0&&ui.generated.w>0);
  CHECK(regionFingerprint(ROW_TOP,ROW_TOP+ROW_H)!=sampleFingerprint());
  CHECK(regionFingerprint(ROW_TOP+2*ROW_H,ROW_TOP+3*ROW_H)!=sampleFingerprint());

@@ -64,7 +64,7 @@ static void startShortcut(void){
 }
 static void retryShortcut(void){
  if(!hud.keyId&&committed.game.enabled&&hud.retries>0&&registerShortcut(&committed.game)){
-  shortcutTip();Shell_NotifyIconW(NIM_MODIFY,&ni);
+  shortcutTip();refreshAppTip();
   if(settings)InvalidateRect(settings,NULL,FALSE);
  }
  if(hud.keyId||!committed.game.enabled||--hud.retries<=0){
@@ -95,6 +95,7 @@ static void stopGame(void){
  if(hud.hwnd)DestroyWindow(hud.hwnd);
  hud.hwnd=NULL;hud.pending=FALSE;
  dropSurface(&hud.pixels);
+ if(host&&!cfg.tray.panel)postRefresh();
 }
 static void shutdownOverlay(void){
  stopGame();
@@ -185,5 +186,6 @@ static void toggleGame(HWND active){
  stopGame();gameWindow=active;gamePid=pid;
  hud.focus=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,NULL,gameEvent,0,0,WINEVENT_OUTOFCONTEXT);
  hud.move=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,NULL,gameEvent,pid,tid,WINEVENT_OUTOFCONTEXT);
+ if(!cfg.tray.panel)postRefresh();
  updateGame(active,TRUE);
 }

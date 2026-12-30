@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
+#include <stdio.h>
 static HWND activeFixture;
 static int saveFailures,warnings;
 static LSTATUS WINAPI denyWrite(HKEY key,LPCWSTR path,LPCWSTR value,DWORD type,LPCVOID bytes,DWORD count){
@@ -70,7 +71,7 @@ static void loadForTest(void){
  // RegisterHotKey is shared even across separate desktops. Never reserve a
  // normal user's shortcut for the duration of a benchmark.
  cfg.game.modifiers=MOD_CONTROL|MOD_SHIFT|MOD_ALT;cfg.game.key=VK_F23;
- cfg.game.enabled=1;cfg.quality=QUALITY_OS;cfg.selection=GAME_AUTO;cfg.period=1;
+ cfg.tray=trayDefaults();cfg.game.enabled=1;cfg.quality=QUALITY_OS;cfg.selection=GAME_AUTO;cfg.period=1;
 }
 static void startFixture(WCHAR *desktop){
  WCHAR args[]=L"tests\\presents.exe --overlay";
@@ -166,11 +167,106 @@ static void checkSamplePosition(void){
  ASSERT_OK(SendMessageW(ui.sampleWindow,WM_NCHITTEST,0,MAKELPARAM(rect.left+2,rect.top+2))==HTTRANSPARENT);
  ASSERT_OK(GetWindow(ui.sampleWindow,GW_OWNER)==settings);
 }
+// Drive the actual native popup loop on the test desktop. No mouse or
+// keyboard input is injected into the user's session.
+static WNDPROC previousHostProc;
+static int popupCount,popupTarget;
+static BOOL menuTimerExpired,repeatedClick;
+static void CALLBACK cancelStuckMenu(HWND h,UINT msg,UINT_PTR id,DWORD now){
+ KillTimer(h,id);menuTimerExpired=TRUE;EndMenu();
+}
+static LRESULT CALLBACK observePopup(HWND h,UINT msg,WPARAM w,LPARAM l){
+ if(msg==WM_INITMENUPOPUP){
+  HMENU menu=(HMENU)w;
+  popupCount++;
+  ASSERT_OK(IsMenu(menu)&&GetMenuItemCount(menu)>=7);
+  ASSERT_OK(GetMenuState(menu,MENU_VISIBILITY,MF_BYCOMMAND)!=(UINT)-1);
+  ASSERT_OK(GetMenuState(menu,MENU_EXIT,MF_BYCOMMAND)!=(UINT)-1);
+  if(repeatedClick){
+   repeatedClick=FALSE;
+   PostMessageW(h,TRAY_EVENT,FIRST_METRIC_ID,WM_RBUTTONUP);
+   return CallWindowProcW(previousHostProc,h,msg,w,l);
+  }
+  int pos=0;
+  if(popupTarget){
+   BOOL found=FALSE;
+   for(int i=0;i<GetMenuItemCount(menu);i++){
+    UINT command=GetMenuItemID(menu,i);
+    if(command==popupTarget){found=TRUE;break;}
+    if(!(GetMenuState(menu,i,MF_BYPOSITION)&MF_SEPARATOR))pos++;
+   }
+   ASSERT_OK(found);
+   for(int i=0;i<=pos;i++)PostMessageW(h,WM_KEYDOWN,VK_DOWN,1);
+  }
+  PostMessageW(h,WM_KEYDOWN,popupTarget?VK_RETURN:VK_ESCAPE,1);
+ }
+ return CallWindowProcW(previousHostProc,h,msg,w,l);
+}
+static void trayClick(int command){
+ int count=popupCount,expected=repeatedClick?2:1;popupTarget=command;menuTimerExpired=FALSE;
+ ASSERT_OK(SetTimer(host,991,1500,cancelStuckMenu));
+ SendMessageW(host,TRAY_EVENT,1,WM_RBUTTONUP);
+ if(expected==2)pump(35);
+ KillTimer(host,991);
+ ASSERT_OK(!menuTimerExpired&&popupCount==count+expected&&!menuBusy&&!reopenMenu);
+}
+static WNDPROC previousEditorProc;
+static BOOL dropdownSeen;
+static LRESULT CALLBACK observeDropdown(HWND h,UINT msg,WPARAM w,LPARAM l){
+ if(msg==WM_INITMENUPOPUP){
+  dropdownSeen=TRUE;
+  PostMessageW(host,TRAY_EVENT,FIRST_METRIC_ID+TI_GPU_TEMP,WM_RBUTTONUP);
+ }
+ return CallWindowProcW(previousEditorProc,h,msg,w,l);
+}
+static void testTrayOverDropdown(void){
+ int count=popupCount,period=cfg.period;
+ popupTarget=MENU_ICONS;menuTimerExpired=FALSE;
+ previousEditorProc=(WNDPROC)SetWindowLongPtrW(settings,GWLP_WNDPROC,(LONG_PTR)observeDropdown);
+ ASSERT_OK(previousEditorProc&&SetTimer(host,991,1500,cancelStuckMenu));
+ clickControl(A_PERIOD);pump(35);UpdateWindow(settings);
+ KillTimer(host,991);
+ SetWindowLongPtrW(settings,GWLP_WNDPROC,(LONG_PTR)previousEditorProc);
+ ASSERT_OK(dropdownSeen&&!menuTimerExpired&&popupCount==count+1&&!menuBusy&&!reopenMenu);
+ ASSERT_OK(cfg.period==period&&ui.page==PG_ICONS&&which(A_ICON_VIEW).id);
+}
+static void testTray(void){
+ HWND editor=settings;Config draft=cfg;
+ previousHostProc=(WNDPROC)SetWindowLongPtrW(host,GWLP_WNDPROC,(LONG_PTR)observePopup);
+ ASSERT_OK(previousHostProc);
+ trayClick(0);repeatedClick=TRUE;trayClick(0);
+ ASSERT_OK(settings==editor&&!memcmp(&draft,&cfg,sizeof draft));
+ trayClick(MENU_VISIBILITY);ASSERT_OK(!cfg.tray.panel&&settings==editor);
+ trayClick(MENU_VISIBILITY);ASSERT_OK(cfg.tray.panel&&settings==editor);
+ int writes=saveFailures;
+ ShowWindow(settings,SW_MINIMIZE);pump(35);ASSERT_OK(IsIconic(settings));
+ trayClick(MENU_ICONS);UpdateWindow(settings);
+ ASSERT_OK(!IsIconic(settings)&&ui.page==PG_ICONS&&which(A_TRAY_ENABLE).id);
+ clickControl(A_ICON_VIEW+1);ASSERT_OK(iconFontPage()&&which(A_NUM_SIZE).id);
+ SendMessageW(host,TRAY_EVENT,FIRST_METRIC_ID+TI_GPU_TEMP,WM_LBUTTONUP);
+ UpdateWindow(settings);
+ ASSERT_OK(settings==editor&&ui.page==PG_ICONS&&!ui.iconFonts&&ui.iconIndex==TI_GPU_TEMP);
+ clickControl(A_ONLY_ICONS_GAME);ASSERT_OK(!cfg.tray.panel&&cfg.tray.enabled&&cfg.game.enabled);
+ clickControl(A_TAB+PG_PROFILES);clickControl(A_PRESET+1);ASSERT_OK(ui.trying);
+ trayClick(MENU_FPS);UpdateWindow(settings);
+ ASSERT_OK(ui.trying&&ui.page==PG_INPUT&&cfg.quality==QUALITY_OFF);
+ trayClick(MENU_ETW);UpdateWindow(settings);
+ ASSERT_OK(ui.trying&&cfg.quality==QUALITY_FINE&&saveFailures==writes&&!session);
+ testTrayOverDropdown();clickControl(A_UNDO);
+ ASSERT_OK(!ui.trying&&cfg.quality==draft.quality&&!cfg.tray.panel&&cfg.tray.enabled);
+ cfg=draft;
+ trayClick(MENU_GAME);UpdateWindow(settings);ASSERT_OK(ui.page==PG_GAME);
+ clickControl(A_TAB+PG_PLACE);
+ ASSERT_OK(saveFailures==writes&&!memcmp(&cfg,&draft,sizeof cfg));
+ SetWindowLongPtrW(host,GWLP_WNDPROC,(LONG_PTR)previousHostProc);
+ puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, FPS/ETW during an unsaved trial OK");
+}
 static void settingsFlow(void){
  Config initial=cfg;
  int writes=saveFailures;
  uiRegister();openSettings();pump(40);
  ASSERT_OK(settings&&IsWindowVisible(settings)&&ui.page==PG_PLACE&&which(A_AUTO).id);
+ testTray();
  clickControl(A_NATIVE);ASSERT_OK(traySample);
  SendMessageW(settings,WM_TIMER,TIMER_TRAY_SAMPLE,0);UpdateWindow(settings);
  ASSERT_OK(!traySample&&ui.page==PG_PLACE);
@@ -244,6 +340,15 @@ int wmain(int argc,WCHAR **argv){
  ASSERT_OK(!memcmp(&committed,&originalConfig,sizeof committed));cfg=originalConfig;
  puts("Denied profile write leaves previous shortcut and committed profile intact");
  settingsFlow();
+ cfg.tray.panel=0;cfg.tray.enabled=1;cfg.tray.selected=TI_TEMPS;refresh();pump(60);
+ ASSERT_OK(!trackFrames&&sensorMask==(S_TEMP|S_GPU_TEMP));
+ press();state(TRUE);ASSERT_OK(trackFrames&&(sensorMask&S_CPU));
+ press();state(FALSE);ASSERT_OK(!trackFrames&&sensorMask==(S_TEMP|S_GPU_TEMP));
+ cfg.tray.enabled=0;refresh();ASSERT_OK(!sensorMask&&!trackFrames&&!target);
+ press();state(TRUE);ASSERT_OK(trackFrames&&sensorMask);
+ press();state(FALSE);ASSERT_OK(!sensorMask&&!trackFrames&&!target);
+ cfg=originalConfig;refresh();
+ puts("Icons + hotkey, hotkey only: full sensors on demand, released on overlay close OK");
  press();state(TRUE);
  ASSERT_OK((DWORD)target==child.dwProcessId&&chooseTarget()==child.dwProcessId);
  printf("Windowed Direct3D, HUD %d x %d. Input-transparent, no activation\n",hud.pixels.w,hud.pixels.h);

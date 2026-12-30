@@ -3,7 +3,11 @@
 #include "ui-history.h"
 #include "ui-preview.h"
 #include "ui-pages.h"
+static void showPage(int page);
+static void endTraySample(void);
+#include "ui-icons.h"
 #include "ui-window.h"
+static BOOL iconPickerVisible(void){return settings&&ui.page==PG_ICONS&&!IsIconic(settings);}
 #define TIMER_TRAY_SAMPLE 20
 static void endTraySample(void){
  if(!traySample)return;
@@ -15,8 +19,7 @@ static int popup(int id,const WCHAR **items,int count,int selected){
  Hit a=which(id);POINT p={sc(a.x),sc(a.y+a.h)};ClientToScreen(settings,&p);
  HMENU menu=CreatePopupMenu();
  for(int i=0;i<count;i++)AppendMenuW(menu,(i==selected?MF_CHECKED:0)|MF_STRING,i+1,items[i]);
- int n=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,p.x,p.y,0,settings,NULL);
- DestroyMenu(menu);return n-1;
+ return trackMenu(settings,menu,p)-1;
 }
 static void selectApplication(int id){
  appCount=0;EnumWindows(listApp,0);
@@ -79,8 +82,13 @@ static void shortcutPressed(void){
  if(!menuBusy)toggleGame(active);
 }
 static BOOL validateEdits(void){
- if(!framesWanted()&&!wantedSensors(&cfg)){
-  lstrcpyW(ui.notice,L"Включите хотя бы один показатель или скройте строку через меню.");return FALSE;
+ if(cfg.tray.enabled&&!cfg.tray.selected){
+  ui.page=PG_ICONS;
+  lstrcpyW(ui.notice,L"Выберите хотя бы один значок или отключите показ значков в трее.");return FALSE;
+ }
+ if((cfg.tray.panel||cfg.game.enabled)&&!stripFrames(&cfg)&&!stripSensors(&cfg)){
+  showPage(PG_METERS);
+  lstrcpyW(ui.notice,L"Выберите показатели для строки или выключите панель и игровой оверлей.");return FALSE;
  }
  if(!registerShortcut(&cfg.game)){
   ui.page=PG_GAME;ui.previewTarget=2;
@@ -106,7 +114,7 @@ static void saveSettings(void){
  }
  if(host&&settings){
   if(!cfg.game.enabled)stopGame();
-  shortcutTip();Shell_NotifyIconW(NIM_MODIFY,&ni);
+  shortcutTip();refreshAppTip();
   DestroyWindow(settings);
  }
 }
@@ -116,7 +124,7 @@ static void showPage(int page){
  ui.page=page;ui.wheel=ui.wheelTarget=0;
  if(page==PG_GAME)ui.previewTarget=2;
  if(page==PG_PLACE)ui.previewTarget=1;
- if(page==PG_FONTS){initFamilies();selectCurrentFace();}
+ if(pickingFont()){initFamilies();selectCurrentFace();}
 }
 static void act(int id){
  if(!id||ui.modal)return;
@@ -142,10 +150,7 @@ static void act(int id){
   }
  }else if(id>=A_OPTION&&id<A_OPTION+OPTIONS)cfg.show[id-A_OPTION]^=1;
  else if(id>=A_COLOR&&id<A_COLOR+COLORS){
-  static COLORREF custom[16];
-  CHOOSECOLORW choice={.lStructSize=sizeof choice,.hwndOwner=settings,.rgbResult=cfg.color[id-A_COLOR],
-    .lpCustColors=custom,.Flags=CC_RGBINIT|CC_FULLOPEN};
-  if(ChooseColorW(&choice))cfg.color[id-A_COLOR]=choice.rgbResult;
+  colorDialog(&cfg.color[id-A_COLOR]);
  }else if(id>=A_SIDE&&id<A_SIDE+2){
   if(cfg.side!=id-A_SIDE){cfg.side=id-A_SIDE;cfg.dx=cfg.dy=0;}
   ui.previewTarget=1;
@@ -157,7 +162,7 @@ static void act(int id){
   if(cfg.game.anchor%3!=1&&cfg.game.offsetX<0)cfg.game.offsetX=-cfg.game.offsetX;
  }
  else if(id>=A_SOURCE&&id<A_SOURCE+3){
-  cfg.quality=id-A_SOURCE;if(cfg.quality)cfg.enabled[BLOCK_FPS]=1;
+  setFrameMode(id-A_SOURCE);
  }else if(id==A_PICKAPP||id==A_TARGET+2)selectApplication(id);
  else if(id==A_TARGET||id==A_TARGET+1)cfg.selection=id-A_TARGET;
  else if(id>=A_PRESET&&id<A_PRESET+3)tryProfile(styleConfig(id-A_PRESET),id);
@@ -194,6 +199,7 @@ static void act(int id){
  case A_EXPORT:profileFile(TRUE);break;
  case A_LOAD:profileFile(FALSE);break;
  case A_SENSOR:saveWithSensor();break;
+ default:handleIconAction(id);break;
  }
  }
  ui.modal=0;ui.hot=0;
@@ -203,12 +209,20 @@ static void previewSlider(int id){
  if(id==A_BG||id==A_DX||id==A_DY||id==A_LIMIT||id==A_SIZE)ui.previewTarget=1;
  if(id==A_GAME_X||id==A_GAME_Y||id==A_GAME_SIZE||id==A_GAME_BG)ui.previewTarget=2;
 }
+static void changeSlider(Hit a,int value){
+ IconStyle *style=&cfg.tray.style[ui.iconIndex];
+ value=bound(value,a.lo,a.hi);
+ if(a.id==A_WARM)value=min(value,style->hot-1);
+ if(a.id==A_HOT)value=max(value,style->warm+1);
+ if(*a.slider==value)return;
+ previewSlider(a.id);*a.slider=value;ui.notice[0]=0;invalidateUI();postRefresh();
+}
 static void slide(Hit a,int x){
  if(!a.slider)return;
  int value=a.lo+MulDiv(bound(x-a.x-7,0,a.w-14),a.hi-a.lo,a.w-14);
  if(a.id==A_BG||a.id==A_GAME_BG)value=100-value;
  if(a.id==A_LIMIT&&value!=a.hi)value=bound((value+5)/10*10,a.lo,a.hi);
- if(*a.slider!=value){previewSlider(a.id);*a.slider=value;ui.notice[0]=0;invalidateUI();postRefresh();}
+ changeSlider(a,value);
 }
 static BOOL uiKey(MSG *m){
  if(m->hwnd!=settings||ui.modal)return FALSE;
@@ -222,7 +236,7 @@ static BOOL uiKey(MSG *m){
   acceptGameKey(mods,k);return TRUE;
  }
  if(m->message!=WM_KEYDOWN)return FALSE;
- if(ui.page==PG_FONTS){
+ if(pickingFont()){
   int delta=m->wParam==VK_UP?-1:m->wParam==VK_DOWN?1:m->wParam==VK_PRIOR?-VISIBLE_FACES:m->wParam==VK_NEXT?VISIBLE_FACES:0;
   if(delta||m->wParam==VK_HOME||m->wParam==VK_END){
    selectFace(delta?ui.fontIndex+delta:m->wParam==VK_HOME?0:familyCount-1,TRUE);return TRUE;
@@ -252,7 +266,7 @@ static BOOL uiKey(MSG *m){
   if(GetKeyState(VK_SHIFT)<0)step*=5;
   if(a.id==A_BG||a.id==A_GAME_BG)step=-step;
   int val=*a.slider+(m->wParam==VK_LEFT?-step:step);
-  previewSlider(a.id);*a.slider=bound(val,a.lo,a.hi);ui.notice[0]=0;invalidateUI();postRefresh();return TRUE;
+  changeSlider(a,val);return TRUE;
  }
  return FALSE;
 }
@@ -265,20 +279,23 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   break;
  case WM_SIZE:
   if(w==SIZE_MINIMIZED){endTraySample();closeSample();}
-  break;
+  postRefresh();break;
  case WM_PAINT:{
   PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
-  drawSettingsPart(ps.rcPaint.top>=sc(ROW_TOP)&&ps.rcPaint.bottom<=sc(ROW_TOP+ROW_H));
+  BOOL partial=ui.page==PG_ICONS?
+   ps.rcPaint.top>=sc(128)&&ps.rcPaint.bottom<=sc(ICON_AREA_END):
+   ps.rcPaint.top>=sc(ROW_TOP)&&ps.rcPaint.bottom<=sc(ROW_TOP+ROW_H);
+  drawSettingsPart(partial);
   RECT r=ps.rcPaint;
   BitBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,ui.buffer.dc,r.left,r.top,SRCCOPY);
   EndPaint(h,&ps);return 0;
  }
- case WM_CHAR:if(ui.page==PG_FONTS&&w>=32)typeFace((WCHAR)w);return 0;
+ case WM_CHAR:if(pickingFont()&&w>=32)typeFace((WCHAR)w);return 0;
  case WM_MOUSEWHEEL:{
   POINT pos={GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(h,&pos);
   int px=logical(pos.x),py=logical(pos.y);
   Hit a=at(px,py);
-  BOOL fonts=ui.page==PG_FONTS&&overFamilies(px,py);
+  BOOL fonts=pickingFont()&&overFamilies(px,py);
   if(!fonts&&!a.slider)return 0;
   int wheelTarget=fonts?A_FONTTRACK:a.id;
   if(ui.wheelTarget!=wheelTarget){ui.wheelTarget=wheelTarget;ui.wheel=0;}
@@ -290,8 +307,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   }
   if(a.slider){
    int inc=a.id==A_LIMIT?10:(a.id==A_BG||a.id==A_GAME_BG)?-1:1;
-   int t=bound(*a.slider+steps*inc,a.lo,a.hi);
-   previewSlider(a.id);*a.slider=t;ui.notice[0]=0;invalidateUI();postRefresh();
+   changeSlider(a,*a.slider+steps*inc);
   }
   return 0;
  }
@@ -325,7 +341,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_DESTROY:
   for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);
   traySample=FALSE;freeFamilies();dropPreviews();
-  settings=NULL;return 0;
+  settings=NULL;if(host)postRefresh();return 0;
  }
  return DefWindowProcW(h,msg,w,l);
 }
@@ -344,7 +360,8 @@ static void openSettings(void){
  ZeroMemory(&ui,sizeof ui);ui.scale=bound(MulDiv(GetDpiForSystem(),100,96),60,max(60,maxScale));
  // On large displays the reference strip can usually be shown at 1:1.
  ui.width=windowWidth(r.right-r.left,ui.scale);
- ui.before=cfg;ui.manualWidth=cfg.limit;showPage(PG_PLACE);initUIFonts();
+ ui.before=cfg;ui.manualWidth=cfg.limit;
+ showPage(cfg.tray.panel?PG_PLACE:cfg.tray.enabled?PG_ICONS:cfg.game.enabled?PG_GAME:PG_PLACE);initUIFonts();
  DWORD style=WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX;
  RECT box={0,0,sc(UI_W),sc(UI_H)};AdjustWindowRectExForDpi(&box,style,FALSE,0,GetDpiForSystem());
  int w=box.right-box.left,h=box.bottom-box.top;
@@ -356,7 +373,7 @@ static void openSettings(void){
   HRESULT (WINAPI *set)(HWND,DWORD,LPCVOID,DWORD)=(void*)GetProcAddress(dwm,"DwmSetWindowAttribute");
   BOOL dark=TRUE;if(set)set(settings,20,&dark,sizeof dark);FreeLibrary(dwm);
  }
- ShowWindow(settings,SW_SHOWNORMAL);if(!IsWindowVisible(settings))ShowWindow(settings,SW_SHOW);SetForegroundWindow(settings);UpdateWindow(settings);
+ ShowWindow(settings,SW_SHOWNORMAL);if(!IsWindowVisible(settings))ShowWindow(settings,SW_SHOW);SetForegroundWindow(settings);UpdateWindow(settings);postRefresh();
 }
 static void openGameSettings(void){
  openSettings();showPage(PG_GAME);invalidateUI();
@@ -365,6 +382,15 @@ static void updateSettings(void){
  if(!settings||IsIconic(settings))return;
  if(ui.page==PG_INPUT){invalidateUI();return;}
  if(ui.page==PG_PROFILES)return;
+ if(ui.page==PG_ICONS){
+  int i=ui.iconIndex;
+  int mode=cfg.tray.style[i].mode;
+  int reference=mode==TINT_CPU?TI_CPU_TEMP:mode==TINT_GPU?TI_GPU_TEMP:i;
+  if(!ui.iconFonts&&((ui.readings[i].value<0)!=(metricValue(i,&data)<0)||
+     (ui.readings[reference].value<0)!=(metricValue(reference,&data)<0))){invalidateUI();return;}
+  RECT icons={0,sc(128),sc(UI_W),sc(ui.iconFonts?192:ICON_AREA_END)};
+  InvalidateRect(settings,&icons,FALSE);return;
+ }
  RECT preview={0,sc(ROW_TOP),sc(UI_W),sc(ROW_TOP+ROW_H)};
  InvalidateRect(settings,&preview,FALSE);
 }

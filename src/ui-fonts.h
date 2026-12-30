@@ -1,7 +1,10 @@
 // Enumerate installed families only while settings are open. The list and the
 // sample update together, without creating a font chooser dialog.
 #define VISIBLE_FACES 8
-#define FIRST_FACE_Y (UI_Y+43)
+#define ICON_LIST_Y 253
+static BOOL iconFontPage(void){return ui.page==PG_ICONS&&ui.iconFonts;}
+static BOOL pickingFont(void){return ui.page==PG_FONTS||iconFontPage();}
+#define FIRST_FACE_Y ((iconFontPage()?ICON_LIST_Y:UI_Y)+43)
 #define FACE_HEIGHT 41
 static BOOL overFamilies(int x,int y){
  return x>=UI_X&&x<UI_X+UI_COL&&y>=FIRST_FACE_Y-7&&y<FIRST_FACE_Y+FACE_HEIGHT*VISIBLE_FACES+7;
@@ -26,7 +29,7 @@ static void freeFamilies(void){
  free(families);families=NULL;familyCount=capacity=0;
 }
 static void selectCurrentFace(void){
- PCWSTR current=ui.fontScope==1?cfg.titleFace:cfg.face;
+ PCWSTR current=iconFontPage()?cfg.tray.font.face:ui.fontScope==1?cfg.titleFace:cfg.face;
  ui.fontIndex=0;
  for(int i=0;i<familyCount;i++)if(!lstrcmpiW(current,families[i])){ui.fontIndex=i;break;}
  ui.fontTop=bound(ui.fontIndex-3,0,max(0,familyCount-VISIBLE_FACES));
@@ -46,6 +49,10 @@ static void initFamilies(void){
  ui.fontScope=lstrcmpiW(cfg.titleFace,cfg.face)?2:0;
  selectCurrentFace();
 }
+static void copyFamily(WCHAR *out,PCWSTR name){
+ lstrcpynW(out,name,LF_FACESIZE);
+ eraseTail(out,LF_FACESIZE);
+}
 static void selectFace(int index,BOOL recenter){
  if(!familyCount)return;
  index=bound(index,0,familyCount-1);
@@ -53,8 +60,11 @@ static void selectFace(int index,BOOL recenter){
  if(recenter)ui.fontTop=bound(index-3,0,max(0,familyCount-VISIBLE_FACES));
  else if(index<ui.fontTop)ui.fontTop=index;
  else if(index>=ui.fontTop+VISIBLE_FACES)ui.fontTop=index-VISIBLE_FACES+1;
- if(ui.fontScope!=1)lstrcpynW(cfg.face,families[index],LF_FACESIZE);
- if(ui.fontScope!=2)lstrcpynW(cfg.titleFace,families[index],LF_FACESIZE);
+ if(iconFontPage())copyFamily(cfg.tray.font.face,families[index]);
+ else{
+  if(ui.fontScope!=1)copyFamily(cfg.face,families[index]);
+  if(ui.fontScope!=2)copyFamily(cfg.titleFace,families[index]);
+ }
  ui.focus=A_FAMILY+index-ui.fontTop;ui.notice[0]=0;
  invalidateUI();postRefresh();
 }
@@ -74,9 +84,9 @@ static void fontScrollAt(int y){
 }
 static const int weights[]={400,600,700,900};
 static int weightId(int weight){return weight<500?0:weight<650?1:weight<800?2:3;}
-static void pageFonts(void){
+static void familyList(int y){
  initFamilies();
- int x=UI_X,w=UI_COL,y=UI_Y;
+ int x=UI_X,w=UI_COL;
  section(x,y,w,L"Шрифты Windows");
  WCHAR count[58];wsprintfW(count,L"%d из %d",familyCount?ui.fontIndex+1:0,familyCount);
  txt(U_SMALL,x+w-130,y,130,24,UI_SUB,count,DT_RIGHT);
@@ -87,7 +97,7 @@ static void pageFonts(void){
   if(selected||isHot(A_FAMILY+j))box(x+7,top,w-29,FACE_HEIGHT-2,6,selected?UI_ACCENT:UI_LIFT);
   txt(U_TEXT,x+19,top,w-163,FACE_HEIGHT-2,selected?UI_LIME:UI_FG,families[index],DT_LEFT);
   HFONT f=makeFont(families[index],16,400),old=ui.fonts[U_BIG];ui.fonts[U_BIG]=f;
-  txt(U_BIG,x+w-141,top,105,FACE_HEIGHT-2,selected?UI_LIME:UI_SUB,L"FPS 144",DT_RIGHT);
+  txt(U_BIG,x+w-141,top,105,FACE_HEIGHT-2,selected?UI_LIME:UI_SUB,iconFontPage()?L"63  49  100":L"FPS 144",DT_RIGHT);
   ui.fonts[U_BIG]=old;DeleteObject(f);hit(A_FAMILY+j,x+6,top,w-24,FACE_HEIGHT);
  }
  int track=FACE_HEIGHT*VISIBLE_FACES;
@@ -96,7 +106,10 @@ static void pageFonts(void){
  box(x+w-13,FIRST_FACE_Y,5,track,3,UI_LIFT);
  box(x+w-13,FIRST_FACE_Y+pos,5,thumb,3,isHot(A_FONTTRACK)?UI_FG:UI_LOW);
  hit(A_FONTTRACK,x+w-20,FIRST_FACE_Y,20,track);
- x=UI_SECOND;w=UI_R-x;
+}
+static void pageFonts(void){
+ familyList(UI_Y);
+ int x=UI_SECOND,w=UI_R-x,y=UI_Y;
  const WCHAR *modes[]={L"Вся строка",L"Подписи",L"Значения"};
  const WCHAR *names[]={L"Обычный",L"Средний",L"Жирный",L"Максимум"};
  section(x,y,w,L"Менять шрифт");segments(A_SCOPE,x,y+36,w,40,modes,3,ui.fontScope);

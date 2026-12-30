@@ -12,7 +12,19 @@ enum {
  S_GPU_ALL=S_GPU|S_GPU_TEMP|S_VRAM
 };
 static unsigned sensorMask;
-static unsigned wantedSensors(const Config *c){
+static unsigned iconSensors(const Config *c){
+ static const unsigned masks[TI_COUNT]={S_TEMP,S_GPU_TEMP,S_CPU,S_GPU,S_RAM,S_VRAM,
+                                        S_CPU|S_CORES,S_CLOCK,0,0};
+ unsigned bits=0,chosen=selectedIcons(c);
+ for(int i=0;chosen&&i<TI_COUNT;i++)if(chosen&TI_BIT(i)){
+  bits|=masks[i];
+  int mode=c->tray.style[i].mode;
+  if(mode==TINT_CPU)bits|=S_TEMP;
+  if(mode==TINT_GPU)bits|=S_GPU_TEMP;
+ }
+ return bits;
+}
+static unsigned stripSensors(const Config *c){
  const int *on=c->show;
  unsigned bits=0;
  if(c->enabled[BLOCK_CPU]){
@@ -28,6 +40,13 @@ static unsigned wantedSensors(const Config *c){
   if(on[O_USEDVRAM]||on[O_TOTALVRAM])bits|=S_VRAM;
  }
  if(c->enabled[BLOCK_RAM]&&(on[O_USEDMEM]||on[O_TOTALMEM]||on[O_MEMPERCENT]))bits|=S_RAM;
+ return bits;
+}
+static unsigned wantedSensors(const Config *c){
+ unsigned bits=iconSensors(c);
+ if(stripNeeded(c))bits|=stripSensors(c);
+ // The number picker shows live values even for metrics hidden in the strip.
+ if(iconPickerVisible())bits|=S_CPU|S_CORES|S_CLOCK|S_TEMP|S_GPU_ALL|S_RAM;
  return bits;
 }
 static void *dev;
@@ -109,7 +128,7 @@ static void initSensors(void){
 static int readCPUTemperature(void){
  // Do not mistake unrelated ACPI zones, GPU or board readings for the processor.
  tempSource[0]=0;
- if(!cfg.show[O_CPUTEMP] || !cfg.enabled[BLOCK_CPU])return -1;
+ if(!(sensorMask&S_TEMP))return -1;
  int package=ryzenTemperature();
  if(package>0){lstrcpyW(tempSource,L"Ryzen · Tctl/Tdie");return package;}
  if(!thermal){addThermal();return -1;}
@@ -138,7 +157,7 @@ static void sample(void){
   if(lastTicks&&dt>di)load=(int)(((dt-di)*100+dt/2)/dt);
   lastTicks=total;idleTicks=ft(i);
  }
- if(query)PdhCollectQueryData(query);
+ if(query&&(utility||perf||thermal||coreCount))PdhCollectQueryData(query);
  struct {DWORD id,maxMHz,current,limit,maxIdle,idle;} info[256];
  DWORD count=(sensorMask&S_CLOCK)?GetActiveProcessorCount(ALL_PROCESSOR_GROUPS):0;
  int maxClock=0,avg=0;

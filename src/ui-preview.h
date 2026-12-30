@@ -133,5 +133,6 @@ static void drawPreview(void){
 static void dropPreviews(void){
  closeSample();dropSurface(&ui.scaled);dropSurface(&ui.preview);
  dropSurface(&ui.generated);dropSurface(&ui.live);dropSurface(&ui.style);
+ for(int i=0;i<TI_COUNT;i++)dropSurface(&ui.numbers[i]);
  dropSurface(&ui.buffer);
 }
