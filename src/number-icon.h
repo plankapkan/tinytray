@@ -67,35 +67,85 @@ static BOOL sameNumberFont(const NumberFont *a,const NumberFont *b){
  return a->weight==b->weight&&a->percent==b->percent&&a->outline==b->outline&&
         !lstrcmpW(a->face,b->face);
 }
-static BOOL sameMark(const IconStyle *a,const IconStyle *b){
- return a->mark==b->mark&&(!a->mark||a->marker==b->marker);
+// The Windows 11 tray uses a 16 DIP cell. SM_CXSMICON can still be 16
+// pixels at 110% scaling, causing the shell to stretch both text and marks.
+static int traySideForDpi(int dpi){
+ return bound(MulDiv(16,dpi,96),12,NUMBER_MAX);
+}
+static int trayIconSide(void){
+ UINT dpi=bar?GetDpiForWindow(bar):0;
+ return traySideForDpi(dpi?dpi:GetDpiForSystem());
+}
+typedef struct {int kind,weight;COLORREF color;} NumberMark;
+static NumberMark numberMark(int index){
+ const IconStyle *s=&cfg.tray.style[index];
+ return (NumberMark){s->mark,cfg.tray.markWeight[index],s->marker};
+}
+static BOOL sameMark(NumberMark a,NumberMark b){
+ return a.kind==b.kind&&(!a.kind||(a.color==b.color&&a.weight==b.weight));
+}
+static BOOL dotMark(int kind){return kind==MARK_LEFT||kind==MARK_RIGHT;}
+static int markerSide(int size,NumberMark mark){
+ if(!mark.kind)return 0;
+ int pixels=1+mark.weight+dotMark(mark.kind);
+ return max(pixels,MulDiv(size,pixels,16));
+}
+static void drawMark(Surface *out,NumberMark mark,int band){
+ int size=out->w,pad=max(1,(size+4)/9);
+ int top=mark.kind==MARK_TOP?0:size-band;
+ int left=mark.kind==MARK_RIGHT?size-pad-band:pad;
+ int right=mark.kind==MARK_LEFT?pad+band:size-pad;
+ DWORD r=GetRValue(mark.color),g=GetGValue(mark.color),b=GetBValue(mark.color);
+ DWORD ink=0xff000000u|(r<<16)|(g<<8)|b;
+ // Solid centre, with coverage only at the two ends of the bar / dot.
+ // The centre always retains the exact user-selected RGB, including at 1 px.
+ for(int y=0;y<band;y++)for(int x=left;x<right;x++){
+  int edge=min(x-left,right-x-1);
+  DWORD pixel=ink;
+  if(band>1&&edge<band/2){
+   unsigned samples=0;
+   for(int v=1;v<8;v+=2)for(int u=1;u<8;u+=2){
+    int dx=max(0,4*band-edge*8-u),dy=y*8+v-4*band;
+    if(dx*dx+dy*dy<=16*band*band)samples++;
+   }
+   unsigned a=(samples*255+8)/16;
+   pixel=(a<<24)|(((r*a+127)/255)<<16)|(((g*a+127)/255)<<8)|((b*a+127)/255);
+  }
+  out->bits[(top+y)*size+x]=pixel;
+ }
 }
 static int numberGlyph(WCHAR c){
  return c>='0'&&c<='9'?c-'0':c=='.'?10:c=='-'?11:12;
 }
 // Average subpixel coverage in the destination pixel. A thin contrasting
 // outline keeps the same foreground color readable on light and dark trays.
-static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const IconStyle *style,IconUnit unit){
+static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,NumberMark marker,IconUnit unit){
  int n=lstrlenW(label);
- if(size<12||size>NUMBER_MAX||n<1||n>4||(unsigned)unit>=IU_COUNT||!makeDigits()||!surface(out,size,size))return FALSE;
+ if(size<12||size>NUMBER_MAX||n<1||n>4||(unsigned)unit>=IU_COUNT||
+    (unsigned)marker.kind>=MARK_COUNT||(unsigned)marker.weight>=MARK_WEIGHTS||
+    !makeDigits()||!surface(out,size,size))return FALSE;
  BYTE coverage[NUMBER_MAX*NUMBER_MAX]={0};
  int width=0,space=5;
  for(int j=0;j<n;j++)width+=numberGlyphs[numberGlyph(label[j])].width+(j?space:0);
- int mark=style?style->mark:MARK_NONE;
- int band=mark==MARK_NONE?0:mark==MARK_LEFT||mark==MARK_RIGHT?max(2,size/6):max(1,size/10);
+ int mark=marker.kind,band=markerSide(size,marker);
  int pad=max(1,size/24),percent=cfg.tray.font.percent;
  int maxW=MulDiv(size-2*pad,percent,100);
  int w=min(maxW,max(1,MulDiv(width,maxW,glyphHeight)));
  int margin=n==3&&label[1]!='.'?max(2,size/8):max(1,size/10);
- int h=max(1,MulDiv(size-band-2*margin,percent,100));
- int xStart=(size-w)/2,yStart=(size-band-h)/2+(mark==MARK_TOP?band:0);
+ // Use the outer margin first. At 16 px a two-pixel bar and its clear
+ // separator leave the same 13 px for digits as the old single line.
+ int gap=max(1,size/24);
+ int top=mark==MARK_TOP?band+gap:0;
+ int bottom=size-(mark&&mark!=MARK_TOP?band+gap:0);
+ int available=min(bottom-top,size-2*margin-(mark?max(1,size/16):0));
+ int h=max(1,MulDiv(available,percent,100));
+ int xStart=(size-w)/2,yStart=top+(bottom-top-h)/2;
  if(unit!=IU_NONE&&label[0]!=L'-'){
   SIZE tag=unitSize(unit,size,percent);
   // One horizontal run, with a raised suffix after the final digit. Keep
   // a clear column between their ink bounds, even at the smallest tray DPI.
-  int inset=size/32,gap=max(1,size/24);
-  int top=inset+(mark==MARK_TOP?band+gap:0);
-  int bottom=size-inset-(mark&&mark!=MARK_TOP?band+gap:0);
+  int inset=size/32;
+  top+=inset;bottom-=inset;
   int rise=max(1,tag.cy/2);
   w=min(w,size-2*inset-gap-tag.cx);
   int cap=n<=1?h:MulDiv(w,15,n*5);
@@ -143,19 +193,12 @@ static BOOL numberPixels(Surface *out,int size,PCWSTR label,COLORREF color,const
   out->bits[i]=((DWORD)(a+edge)<<24)|((base+(r*a+127)/255)<<16)|
                ((base+(g*a+127)/255)<<8)|(base+(b*a+127)/255);
  }
- if(band){
-  int y0=mark==MARK_TOP?0:size-band;
-  int start=mark==MARK_RIGHT?size-pad-band:pad;
-  int end=mark==MARK_LEFT?pad+band:size-pad;
-  COLORREF c=style->marker;
-  DWORD ink=0xff000000u|((DWORD)GetRValue(c)<<16)|(GetGValue(c)<<8)|GetBValue(c);
-  for(int y=y0;y<y0+band;y++)for(int x=start;x<end;x++)out->bits[y*size+x]=ink;
- }
+ if(band)drawMark(out,marker,band);
  return TRUE;
 }
-static HICON numberIcon(int size,PCWSTR text,COLORREF color,const IconStyle *style,IconUnit unit){
+static HICON numberIcon(int size,PCWSTR text,COLORREF color,NumberMark marker,IconUnit unit){
  Surface pixels={0};
- if(!numberPixels(&pixels,size,text,color,style,unit))return NULL;
+ if(!numberPixels(&pixels,size,text,color,marker,unit))return NULL;
  BYTE transparent[NUMBER_MAX*NUMBER_MAX/8]={0};
  int stride=((size+15)/16)*2;
  for(int y=0;y<size;y++)for(int x=0;x<size;x++)

@@ -42,6 +42,7 @@ static BOOL handleIconAction(int id){
  }else if(id==A_NUM_OUTLINE)t->font.outline^=1;
  else if(id>=A_NUM_WEIGHT&&id<A_NUM_WEIGHT+COUNT(weights))t->font.weight=weights[id-A_NUM_WEIGHT];
  else if(id>=A_MARK&&id<A_MARK+MARK_COUNT)style->mark=id-A_MARK;
+ else if(id>=A_MARK_WEIGHT&&id<A_MARK_WEIGHT+MARK_WEIGHTS)t->markWeight[ui.iconIndex]=id-A_MARK_WEIGHT;
  else if(id==A_MARK_COLOR)colorDialog(&style->marker);
  else if(id==A_ICON_UNIT)t->units^=TI_BIT(ui.iconIndex);
  else if((id==A_TEMP_UNIT||id==A_TEMP_UNIT+1)&&(TI_TEMPS&TI_BIT(ui.iconIndex))){
@@ -69,18 +70,17 @@ static BOOL handleIconAction(int id){
 }
 static void makeIconSamples(void){
  int side=bound(sc(22),12,NUMBER_MAX);
- BOOL newFont=!sameNumberFont(&ui.iconCache.font,&cfg.tray.font);
+ BOOL newFont=!sameNumberFont(&ui.iconFontCache,&cfg.tray.font);
  for(int i=0;i<TI_COUNT;i++){
   IconReading next=iconReading(i,&data);
   IconReading *old=&ui.readings[i];
   Surface *s=&ui.numbers[i];
-  const IconStyle *style=&cfg.tray.style[i];
   if(s->w!=side||lstrcmpW(old->digits,next.digits)||old->color!=next.color||old->unit!=next.unit||
-     newFont||!sameMark(&ui.iconCache.style[i],style))
-   if(!numberPixels(s,side,next.digits,next.color,style,next.unit))dropSurface(s);
+     newFont||!sameMark(old->mark,next.mark))
+   if(!numberPixels(s,side,next.digits,next.color,next.mark,next.unit))dropSurface(s);
   *old=next;
  }
- ui.iconCache=cfg.tray;
+ ui.iconFontCache=cfg.tray.font;
 }
 static void drawNumber(int i,int x,int y){
  Surface *s=&ui.numbers[i];
@@ -135,7 +135,7 @@ static void levelSwatch(int i,int x,int y,int w,COLORREF color,PCWSTR text){
 static void fontExamples(int x,int y,int w){
  // Draw at the actual Shell size on both themes. The values stay still so
  // a user comparing typefaces isn't distracted by changing measurements.
- int side=bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX);
+ int side=trayIconSide();
  int half=(w-12)/2;
  const WCHAR *examples[]={L"63",L"49",L"8",L"100",L"144"};
  const int metrics[]={TI_CPU_TEMP,TI_GPU_TEMP,TI_GPU,TI_RAM,TI_FPS};
@@ -148,7 +148,7 @@ static void fontExamples(int x,int y,int w){
   int i=metrics[j];
   const IconStyle *style=&cfg.tray.style[i];
   COLORREF ink=readingColor(style,&m,_wtoi(examples[j]));
-  if(!numberPixels(&out,side,examples[j],ink,style,activeUnit(i)))continue;
+  if(!numberPixels(&out,side,examples[j],ink,numberMark(i),activeUnit(i)))continue;
   for(int k=0;k<2;k++){
    int left=x+k*(half+12)+10+(2*j+1)*(half-20)/(2*count);
    blendSample(&out,sc(left)-side/2,sc(y+30)-side/2,side,side);
@@ -178,8 +178,47 @@ static void pageNumberFont(void){
  hint(UI_X,654,UI_COL,46,L"Крутите колесо мыши, нажимайте ↑ и ↓ или введите название.");
  hint(x,654,w,46,L"Шрифт строки можно изменить в разделе «Оформление».");
 }
+// Identical readings make the thickness choices comparable even if a real
+// sensor is unavailable, the game is idle, or the live value changes.
+static IconReading iconExample(int i){
+ Metrics m=example(TRUE);
+ IconReading sample=iconReading(i,&m);
+ if(i==TI_FPS||i==TI_GENERATED){
+  sample.value=i==TI_FPS?m.fps:m.generated;
+  wsprintfW(sample.digits,L"%d",sample.value);
+  sample.color=readingColor(&cfg.tray.style[i],&m,sample.value);
+ }
+ sample.unit=activeUnit(i);
+ return sample;
+}
+// Keep the background identical across sizes. Otherwise the selection
+// highlight changes the apparent contrast of the selected marker.
+static void drawIconExample(Surface *stamp,const IconReading *sample,int side,int x,int y){
+ if(!numberPixels(stamp,side,sample->digits,sample->color,sample->mark,sample->unit))return;
+ int draw=min(side,sc(28));
+ box(x-15,y-15,30,30,5,RGB(34,37,42));
+ blendSample(stamp,sc(x)-draw/2,sc(y)-draw/2,draw,draw);
+}
+static void markWeights(int i,int x,int y,int w){
+ static const WCHAR *bars[]={L"Тонкая",L"Средняя",L"Толстая"};
+ static const WCHAR *dots[]={L"Малая",L"Средняя",L"Большая"};
+ IconReading sample=iconExample(i);
+ int side=trayIconSide(),selected=sample.mark.weight;
+ Surface stamp={0};
+ box(x,y,w,42,7,UI_DARK);
+ for(int j=0;j<MARK_WEIGHTS;j++){
+  int left=x+w*j/MARK_WEIGHTS,right=x+w*(j+1)/MARK_WEIGHTS;
+  int id=A_MARK_WEIGHT+j,cx=(left+right)/2;
+  if(j==selected||isHot(id))box(left+3,y+3,right-left-6,36,5,j==selected?UI_ACCENT:UI_CARD);
+  sample.mark.weight=j;
+  drawIconExample(&stamp,&sample,side,cx-40,y+21);
+  txt(U_SM_BOLD,cx-17,y,92,42,j==selected?UI_LIME:UI_SUB,
+      dotMark(sample.mark.kind)?dots[j]:bars[j],DT_LEFT);
+  hit(id,left,y,right-left,42);
+ }
+ dropSurface(&stamp);
+}
 static void unitSwitch(int i,int x,int y,int w){
- const IconStyle *style=&cfg.tray.style[i];
  IconUnit unit=activeUnit(i);
  if(isHot(A_ICON_UNIT))box(x-7,y,w+14,58,8,UI_CARD);
  BOOL temperature=(TI_TEMPS&TI_BIT(i))&&unit;
@@ -192,21 +231,14 @@ static void unitSwitch(int i,int x,int y,int w){
   const WCHAR *modes[]={unitNames[metricUnit(i)].text,L"°"};
   segments(A_TEMP_UNIT,x+w-152,y+10,94,38,modes,2,unit==IU_DEGREE);
  }
- int sampleX=x+w-(temperature?189:81);
- txt(U_SMALL,sampleX-129,y,100,58,UI_SUB,L"Образец 1:1",DT_RIGHT);
- // This sample is also available for an idle game or a missing sensor.
- Metrics m=example(TRUE);
- int value=metricValue(i,&m);
- IconReading sample=iconReading(i,&m);
- if(i==TI_FPS||i==TI_GENERATED){
-  value=i==TI_FPS?144:288;
-  wsprintfW(sample.digits,L"%d",value);
+ if(!cfg.tray.style[i].mark){
+  IconReading sample=iconExample(i);
+  int sampleX=x+w-(temperature?189:81),size=trayIconSide();
+  txt(U_SMALL,sampleX-129,y,100,58,UI_SUB,size<=sc(28)?L"Образец 1:1":L"Образец",DT_RIGHT);
+  Surface stamp={0};
+  drawIconExample(&stamp,&sample,size,sampleX,y+29);
+  dropSurface(&stamp);
  }
- int size=bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX);
- Surface stamp={0};
- if(numberPixels(&stamp,size,sample.digits,readingColor(style,&m,value),style,unit))
-  blendSample(&stamp,sc(sampleX)-size/2,sc(y+29)-size/2,size,size);
- dropSurface(&stamp);
  sw(A_ICON_UNIT,x+w-36,y+19,unit!=IU_NONE);
 }
 static void pageIcons(void){
@@ -255,29 +287,32 @@ static void pageIcons(void){
  }else{
   BOOL load=s->mode==TINT_USAGE;PCWSTR unit=load?L"%":L" °C";
   int maximum=maxThreshold(i,s->mode);
-  slider(A_WARM,x,303,w,L"Первый порог",&s->warm,1,maximum,unit);
-  slider(A_HOT,x,364,w,L"Второй порог",&s->hot,1,maximum,unit);
+  slider(A_WARM,x,298,w,L"Первый порог",&s->warm,1,maximum,unit);
+  slider(A_HOT,x,352,w,L"Второй порог",&s->hot,1,maximum,unit);
   int sw=(w-20)/3;
   WCHAR labels[3][32];
   wsprintfW(labels[0],L"до %d%s",s->warm,unit);
   if(s->warm+1==s->hot)wsprintfW(labels[1],L"%d%s",s->warm,unit);
   else wsprintfW(labels[1],L"%d–%d%s",s->warm,s->hot-1,unit);
   wsprintfW(labels[2],L"от %d%s",s->hot,unit);
-  for(int j=0;j<3;j++)levelSwatch(j,x+j*(sw+10),431,sw,s->level[j],labels[j]);
+  for(int j=0;j<3;j++)levelSwatch(j,x+j*(sw+10),409,sw,s->level[j],labels[j]);
   BOOL missing=(s->mode==TINT_CPU&&data.cpuTemp<0)||(s->mode==TINT_GPU&&data.gpuTemp<0);
-  lineText(U_SMALL,x,483,w,missing?UI_WARN:UI_SUB,
+  lineText(U_SMALL,x,459,w,missing?UI_WARN:UI_SUB,
     missing?L"Нет данных температуры. Используется постоянный цвет.":L"Нажмите на диапазон, чтобы выбрать цвет.");
  }
- rule(x,520,w);
- section(x,541,w,L"Метка датчика");
+ rule(x,491,w);
+ section(x,506,w,L"Метка датчика");
  if(s->mark){
-  outline(x+w-157,533,157,38,7,isHot(A_MARK_COLOR)?UI_LIME:UI_EDGE,UI_CARD);
-  box(x+w-145,542,20,20,5,s->marker);
-  txt(U_SM_BOLD,x+w-113,533,106,38,UI_FG,L"Цвет метки…",DT_LEFT);
-  hit(A_MARK_COLOR,x+w-157,533,157,38);
+  txt(U_SMALL,x+168,506,w-344,24,UI_SUB,trayIconSide()<=sc(28)?L"Образцы 1:1":L"Образцы",DT_LEFT);
+  outline(x+w-157,499,157,36,7,isHot(A_MARK_COLOR)?UI_LIME:UI_EDGE,UI_CARD);
+  box(x+w-145,507,20,20,5,s->marker);
+  txt(U_SM_BOLD,x+w-113,499,106,36,UI_FG,L"Цвет метки…",DT_LEFT);
+  hit(A_MARK_COLOR,x+w-157,499,157,36);
  }
  const WCHAR *positions[]={L"Нет",L"Сверху",L"Снизу",L"•  Слева",L"Справа  •"};
- segments(A_MARK,x,582,w,39,positions,COUNT(positions),s->mark);
+ segments(A_MARK,x,541,w,38,positions,COUNT(positions),s->mark);
+ if(s->mark)markWeights(i,x,584,w);
+ else hint(x,590,w,43,L"Полоска или точка поможет отличить показатели, даже если цвет цифр совпадает.");
  rule(x,634,w);
  unitSwitch(i,x,638,w);
  drawIconValues();

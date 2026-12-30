@@ -28,6 +28,7 @@ enum { TI_CPU_TEMP, TI_GPU_TEMP, TI_CPU, TI_GPU, TI_RAM, TI_VRAM, TI_PEAK,
        TI_CLOCK, TI_FPS, TI_GENERATED, TI_COUNT };
 enum { TINT_FIXED, TINT_CPU, TINT_GPU, TINT_USAGE };
 enum { MARK_NONE, MARK_TOP, MARK_BOTTOM, MARK_LEFT, MARK_RIGHT, MARK_COUNT };
+enum { MARK_THIN, MARK_MEDIUM, MARK_THICK, MARK_WEIGHTS };
 #define TI_BIT(i) (1u<<(i))
 #define TI_TEMPS (TI_BIT(TI_CPU_TEMP)|TI_BIT(TI_GPU_TEMP))
 #define TI_FRAMES (TI_BIT(TI_FPS)|TI_BIT(TI_GENERATED))
@@ -47,6 +48,7 @@ typedef struct {
  IconStyle style[TI_COUNT];
  NumberFont font;
  unsigned units,compactTemps;
+ int markWeight[TI_COUNT];
 } TrayOptions;
 static BOOL percentMetric(int i){return i>=TI_CPU&&i<=TI_PEAK;}
 static int maxThreshold(int i,int mode){
@@ -65,6 +67,7 @@ static TrayOptions trayDefaults(void){
   RGB(142,237,182),RGB(123,209,255),RGB(252,214,124),RGB(133,233,163),RGB(209,171,255),
   RGB(103,217,232),RGB(253,183,120),RGB(238,240,245),RGB(255,176,168),RGB(255,119,153)};
  for(int i=0;i<TI_COUNT;i++){
+  t.markWeight[i]=MARK_MEDIUM;
   t.style[i]=(IconStyle){i==TI_CPU_TEMP?TINT_CPU:i==TI_GPU_TEMP?TINT_GPU:TINT_FIXED,
    i==TI_GPU_TEMP?65:70,i==TI_GPU_TEMP?80:85,colors[i],
    {colors[i],RGB(255,197,86),RGB(255,95,98)},
@@ -98,7 +101,9 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x54540009u
+#define CONFIG_VERSION 0x5454000au
+#define V9_SIZE offsetof(Config,tray.markWeight)
+_Static_assert(V9_SIZE==1444,"v9 profile compatibility");
 #define V8_SIZE offsetof(Config,tray.units)
 _Static_assert(V8_SIZE==1436,"v8 profile compatibility");
 #define V7_SIZE offsetof(Config,tray)
@@ -149,7 +154,8 @@ static BOOL valid(const Config *p){
     (unsigned)font->outline>1||(font->weight!=400&&font->weight!=600&&font->weight!=700&&font->weight!=900))return FALSE;
  for(int i=0;i<TI_COUNT;i++){
   const IconStyle *s=&p->tray.style[i];
-  if((unsigned)s->mode>TINT_USAGE||(s->mode==TINT_USAGE&&!percentMetric(i))||
+  if((unsigned)p->tray.markWeight[i]>=MARK_WEIGHTS||
+     (unsigned)s->mode>TINT_USAGE||(s->mode==TINT_USAGE&&!percentMetric(i))||
      s->warm<1||s->warm>=s->hot||s->hot>maxThreshold(i,s->mode)||s->fixed>0xffffff||
      (unsigned)s->mark>=MARK_COUNT||s->marker>0xffffff)return FALSE;
   for(int j=0;j<3;j++)if(s->level[j]>0xffffff)return FALSE;
@@ -186,9 +192,12 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
  }else if(n==V8_SIZE&&c->version==0x54540008u){
   c->version=CONFIG_VERSION;
   c->tray.units=0;c->tray.compactTemps=TI_TEMPS;
+ }else if(n==V9_SIZE&&c->version==0x54540009u){
+  c->version=CONFIG_VERSION;
  }else if(n!=sizeof(*c))return FALSE;
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
  if(n<=V7_SIZE)c->tray=trayDefaults();
+ else if(n<=V9_SIZE)for(int i=0;i<TI_COUNT;i++)c->tray.markWeight[i]=MARK_MEDIUM;
  return valid(c);
 }
 static void setTransparent(BOOL transparent){

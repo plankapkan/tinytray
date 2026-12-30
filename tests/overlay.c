@@ -246,6 +246,8 @@ static void testTray(void){
  SendMessageW(host,TRAY_EVENT,FIRST_METRIC_ID+TI_GPU_TEMP,WM_LBUTTONUP);
  UpdateWindow(settings);
  ASSERT_OK(settings==editor&&ui.page==PG_ICONS&&!ui.iconFonts&&ui.iconIndex==TI_GPU_TEMP);
+ clickControl(A_MARK_WEIGHT+MARK_THICK);
+ ASSERT_OK(cfg.tray.markWeight[TI_GPU_TEMP]==MARK_THICK&&cfg.tray.markWeight[TI_CPU_TEMP]==MARK_MEDIUM);
  clickControl(A_ICON_UNIT);ASSERT_OK(activeUnit(TI_GPU_TEMP)==IU_DEGREE&&!activeUnit(TI_CPU_TEMP));
  clickControl(A_TEMP_UNIT);ASSERT_OK(activeUnit(TI_GPU_TEMP)==(cfg.show[O_FAHRENHEIT]?IU_F:IU_C));
  clickControl(A_TEMP_UNIT+1);ASSERT_OK(activeUnit(TI_GPU_TEMP)==IU_DEGREE);
@@ -265,7 +267,7 @@ static void testTray(void){
  clickControl(A_TAB+PG_PLACE);
  ASSERT_OK(saveFailures==writes&&!memcmp(&cfg,&draft,sizeof cfg));
  SetWindowLongPtrW(host,GWLP_WNDPROC,(LONG_PTR)previousHostProc);
- puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, per-icon superscripts, Windows font and FPS/ETW trial OK");
+ puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, per-icon marks and superscripts, Windows font and FPS/ETW trial OK");
 }
 static void settingsFlow(void){
  Config initial=cfg;

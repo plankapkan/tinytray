@@ -40,7 +40,7 @@ static void testIconImages(void){
   int n=sizes[j];
   for(int i=0;i<COUNT(digits);i++){
    COLORREF color=i%3==0?RGB(111,225,164):i%3==1?RGB(126,199,255):RGB(250,110,117);
-   CHECK(numberPixels(&image,n,digits[i],color,&cfg.tray.style[i%TI_COUNT],IU_NONE));
+   CHECK(numberPixels(&image,n,digits[i],color,numberMark(i%TI_COUNT),IU_NONE));
    int ink=0;
    for(int k=0;k<n*n;k++){
     DWORD v=image.bits[k],a=v>>24;
@@ -48,7 +48,7 @@ static void testIconImages(void){
     if(a>=128)ink++;
    }
    CHECK(ink>n/3);
-   HICON icon=numberIcon(n,digits[i],color,&cfg.tray.style[i%TI_COUNT],IU_NONE);
+   HICON icon=numberIcon(n,digits[i],color,numberMark(i%TI_COUNT),IU_NONE);
    CHECK(icon);
    int x=i*73+(73-n)/2;
    CHECK(DrawIconEx(sheet.dc,x,y,icon,n,n,0,NULL,DI_NORMAL));
@@ -79,12 +79,13 @@ static void testUnitImages(void){
   int n=sizes[j];
   for(int k=0;k<COUNT(digits);k++){
    IconStyle style=cfg.tray.style[metrics[k]];
-   if(k==3)style.mark=MARK_LEFT;
-   if(k==5)style.mark=MARK_RIGHT;
-   CHECK(numberPixels(&plain,n,digits[k],style.fixed,&style,IU_NONE));
-   CHECK(numberPixels(&with,n,digits[k],style.fixed,&style,units[k]));
+   NumberMark variant=numberMark(metrics[k]);
+   if(k==3)variant.kind=MARK_LEFT;
+   if(k==5)variant.kind=MARK_RIGHT;
+   CHECK(numberPixels(&plain,n,digits[k],style.fixed,variant,IU_NONE));
+   CHECK(numberPixels(&with,n,digits[k],style.fixed,variant,units[k]));
    CHECK((fingerprint(&plain)==fingerprint(&with))==(digits[k][0]==L'-'));
-   HICON icon=numberIcon(n,digits[k],style.fixed,&style,units[k]);CHECK(icon);
+   HICON icon=numberIcon(n,digits[k],style.fixed,variant,units[k]);CHECK(icon);
    int x=k*76+(76-n)/2;
    CHECK(DrawIconEx(sheet.dc,x,y,icon,n,n,0,NULL,DI_NORMAL));
    CHECK(DrawIconEx(sheet.dc,x,y+half,icon,n,n,0,NULL,DI_NORMAL));
@@ -113,17 +114,18 @@ static void testUnitPlacement(void){
  cfg.tray.compactTemps=TI_BIT(TI_GPU_TEMP);CHECK(iconReading(TI_GPU_TEMP,&sample).unit==IU_DEGREE);
  sample.cpuTemp=-1;CHECK(iconReading(TI_CPU_TEMP,&sample).unit==IU_NONE);
  cfg.tray.font.outline=0;
- Surface image={0};IconStyle mark=cfg.tray.style[0];
+ Surface image={0};NumberMark mark=numberMark(0);
  int cases=0;
  for(int size=12;size<=NUMBER_MAX;size++)for(int unit=IU_C;unit<IU_COUNT;unit++){
-  for(int option=0;option<4;option++){
+  for(int option=0;option<2*(MARK_COUNT-1)*MARK_WEIGHTS;option++){
    cfg.tray.font.percent=option%2?70:100;
-   mark.mark=option<2?MARK_TOP:MARK_BOTTOM;
+   mark.kind=MARK_TOP+option/2%(MARK_COUNT-1);
+   mark.weight=option/(2*(MARK_COUNT-1));
    SIZE tag=unitSize(unit,size,cfg.tray.font.percent);
    const WCHAR *digits=unit==IU_GHZ||unit==IU_GHZ_RU?L"5.2":option%2?L"52":L"100";
-   CHECK(numberPixels(&image,size,digits,RGB(120,230,200),&mark,unit));
-   int band=max(1,size/10);
-   int top=mark.mark==MARK_TOP?band:0,bottom=mark.mark==MARK_TOP?size:size-band;
+   CHECK(numberPixels(&image,size,digits,RGB(120,230,200),mark,unit));
+   int band=markerSide(size,mark);
+   int top=mark.kind==MARK_TOP?band:0,bottom=mark.kind==MARK_TOP?size:size-band;
    int edge=0;
    for(int y=top;y<bottom;y++)for(int x=0;x<size;x++)if(image.bits[y*size+x]>>24)edge=max(edge,x+1);
    int split=edge-tag.cx,numberTop=size,numberBottom=0,tagTop=size,tagBottom=0;
@@ -135,11 +137,63 @@ static void testUnitPlacement(void){
     else{CHECK(x<split-1);numberTop=min(y,numberTop);numberBottom=max(y,numberBottom);}
    }
    CHECK(split>0&&tagTop<numberTop&&tagBottom<numberBottom);
+   CHECK(mark.kind==MARK_TOP?tagTop>top:numberBottom+1<bottom);
    cases++;
   }
  }
  dropSurface(&image);
  printf("Superscript ink to the right of, and raised above, the last digit: %d layouts OK\n",cases);
+}
+static void testMarkWeights(void){
+ cfg=preset(0);
+ cfg.tray.font.outline=0;
+ CHECK(cfg.tray.font.percent==100);
+ CHECK(traySideForDpi(96)==16&&traySideForDpi(106)==18&&traySideForDpi(120)==20);
+ CHECK(traySideForDpi(144)==24&&traySideForDpi(192)==32&&traySideForDpi(384)==64);
+ CHECK(traySideForDpi(48)==12&&traySideForDpi(480)==64);
+ Surface image={0};
+ int cases=0;
+ for(int size=12;size<=NUMBER_MAX;size++)for(int kind=MARK_TOP;kind<MARK_COUNT;kind++){
+  int last=0;
+  for(int j=0;j<MARK_WEIGHTS;j++){
+   NumberMark mark={kind,j,RGB(255,0,0)};
+   CHECK(numberPixels(&image,size,L"54",RGB(0,255,0),mark,IU_NONE));
+   int band=markerSide(size,mark),top=kind==MARK_TOP?0:size-band;
+   int firstDigit=size,lastDigit=-1,rows=0;
+   CHECK(band>last);last=band;
+   for(int y=0;y<size;y++){
+    BOOL row=FALSE;
+    for(int x=0;x<size;x++){
+     DWORD v=image.bits[y*size+x];
+     if(!v)continue;
+     if(y>=top&&y<top+band){
+      CHECK(!(v&0xffff)&&((v>>16)&255)==(v>>24));
+      if(kind==MARK_LEFT)CHECK(x<size/2);
+      if(kind==MARK_RIGHT)CHECK(x>=size/2);
+      row=TRUE;
+     }else{
+      CHECK(!(v&0xff00ff)&&((v>>8)&255)==(v>>24));
+      firstDigit=min(y,firstDigit);lastDigit=max(y,lastDigit);
+     }
+    }
+    if(row){
+     if(!dotMark(kind))CHECK(image.bits[y*size+size/2]==0xffff0000u);
+     rows++;
+    }
+   }
+   CHECK(rows==band&&lastDigit>firstDigit);
+   CHECK(kind==MARK_TOP?firstDigit>=band+1:lastDigit<size-band-1);
+   if(!dotMark(kind)&&(size==16||size==18)){
+    CHECK(band==j+1);
+    CHECK(lastDigit-firstDigit+1==size-3-(j==MARK_THICK));
+   }
+   cases++;
+  }
+ }
+ CHECK(!numberPixels(&image,18,L"64",0,(NumberMark){MARK_TOP,-1,0},IU_NONE));
+ CHECK(!numberPixels(&image,18,L"64",0,(NumberMark){MARK_BOTTOM,MARK_WEIGHTS,0},IU_NONE));
+ dropSurface(&image);
+ printf("Marker widths: %d layouts, separated ink and retained 13/15 px digit heights at 96/106 DPI OK\n",cases);
 }
 static void testIconMigrations(void){
  Config c=preset(1);c.version=0x54540007u;c.side=1;c.game.key=VK_F3;c.game.modifiers=0;c.opacity=0;
@@ -177,44 +231,50 @@ static void testIconMigrations(void){
  bad=v7;bad.tray.font.weight=2048;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.outline=-1;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.face[LF_FACESIZE-1]=L'a';CHECK(!valid(&bad));
- puts("v7 -> v9: all fields, F3, five saved history entries and input validation OK");
+ puts("v7 -> v10: all fields, F3, five saved history entries and input validation OK");
 }
-static void testV8History(void){
+static void testOldTrayHistory(DWORD size){
  Config old=preset(0);
- old.version=0x54540008u;old.game.key=VK_F3;old.game.modifiers=0;
+ old.version=size==V9_SIZE?0x54540009u:0x54540008u;old.game.key=VK_F3;old.game.modifiers=0;
  old.tray.panel=0;old.tray.enabled=1;old.tray.selected=TI_TEMPS|TI_BIT(TI_GPU);
  old.tray.font=(NumberFont){L"Calibri",600,90,0};
  old.tray.style[TI_GPU_TEMP].mark=MARK_BOTTOM;
  old.tray.style[TI_CPU_TEMP].marker=RGB(240,197,72);
+ if(size==V9_SIZE){old.tray.units=TI_TEMPS;old.tray.compactTemps=TI_BIT(TI_GPU_TEMP);}
  Config current=old;
- current.tray.units=current.tray.compactTemps=~0u;
- CHECK(decodeConfig(&current,V8_SIZE,TRUE)&&valid(&current));
- CHECK(!memcmp((const BYTE*)&current+4,(const BYTE*)&old+4,V8_SIZE-4));
- CHECK(!current.tray.units&&current.tray.compactTemps==TI_TEMPS);
+ if(size==V8_SIZE)current.tray.units=current.tray.compactTemps=~0u;
+ current.tray.markWeight[TI_CPU_TEMP]=-1;
+ CHECK(decodeConfig(&current,size,TRUE)&&valid(&current));
+ CHECK(!memcmp((const BYTE*)&current+4,(const BYTE*)&old+4,size-4));
+ CHECK(current.tray.units==old.tray.units&&current.tray.compactTemps==old.tray.compactTemps);
+ for(int j=0;j<TI_COUNT;j++)CHECK(current.tray.markWeight[j]==MARK_MEDIUM);
  Config bad=current;bad.tray.units=TI_BIT(TI_COUNT);CHECK(!valid(&bad));
  bad=current;bad.tray.compactTemps=TI_BIT(TI_CPU);CHECK(!valid(&bad));
- bad=old;CHECK(!decodeConfig(&bad,V8_SIZE-1,FALSE));
+ bad=current;bad.tray.markWeight[0]=-1;CHECK(!valid(&bad));
+ bad=current;bad.tray.markWeight[TI_COUNT-1]=MARK_WEIGHTS;CHECK(!valid(&bad));
+ bad=old;CHECK(!decodeConfig(&bad,size-1,FALSE));
  TestValue saved=testHistory;
  int count=HISTORY_COUNT;
  memcpy(testHistory.bytes,&count,sizeof count);
- DWORD stride=sizeof(FILETIME)+V8_SIZE;
+ DWORD stride=sizeof(FILETIME)+size;
  testHistory.n=sizeof count+count*stride;
  for(int i=0;i<count;i++){
   old.tray.font.percent=85+i;
   FILETIME t={271+(DWORD)i,542};
   BYTE *entry=testHistory.bytes+sizeof count+i*stride;
-  memcpy(entry,&t,sizeof t);memcpy(entry+sizeof t,&old,V8_SIZE);
+  memcpy(entry,&t,sizeof t);memcpy(entry+sizeof t,&old,size);
  }
  ui.historyLoaded=FALSE;
  CHECK(readHistory()&&ui.history.count==count);
  for(int i=0;i<count;i++){
   RestorePoint *pt=&ui.history.items[i];
   CHECK(pt->config.tray.font.percent==85+i&&!pt->config.tray.panel&&pt->config.tray.enabled);
-  CHECK(!lstrcmpW(pt->config.tray.font.face,L"Calibri")&&!pt->config.tray.units);
+  CHECK(!lstrcmpW(pt->config.tray.font.face,L"Calibri")&&pt->config.tray.units==old.tray.units);
+  CHECK(pt->config.tray.compactTemps==old.tray.compactTemps&&pt->config.tray.markWeight[0]==MARK_MEDIUM);
   CHECK(pt->time.dwLowDateTime==271+(DWORD)i&&pt->config.game.key==VK_F3);
  }
  testHistory=saved;ui.historyLoaded=FALSE;ui.history=(StyleHistory){0};
- puts("v8 -> v9: all previous icon settings, custom typeface, five saved history entries, units off OK");
+ printf("v%d -> v10: preserved icon settings, typeface, units and five history entries, medium markers OK\n",size==V9_SIZE?9:8);
 }
 static void testNotificationState(void){
  NOTIFYICONDATAW prev=ni;
@@ -250,6 +310,11 @@ static void testNotificationState(void){
  CHECK(cpu->changed==previousCPU+1&&gpu->changed==previousGPU+1);
  c->mark=MARK_RIGHT;updateTrayIcons();c->marker=RGB(240,60,130);updateTrayIcons();
  CHECK(cpu->changed==previousCPU+3&&gpu->changed==previousGPU+1);
+ cfg.tray.markWeight[TI_CPU_TEMP]=MARK_THICK;updateTrayIcons();updateTrayIcons();
+ CHECK(cpu->changed==previousCPU+4&&gpu->changed==previousGPU+1);
+ c->mark=MARK_NONE;updateTrayIcons();
+ cfg.tray.markWeight[TI_CPU_TEMP]=MARK_THIN;updateTrayIcons();
+ CHECK(cpu->changed==previousCPU+5&&gpu->changed==previousGPU+1);
  cfg.tray.appIcon=0;updateTrayIcons();CHECK(!app->present&&cpu->present);
  droppedId=FIRST_METRIC_ID;data.cpuTemp++;updateTrayIcons();
  CHECK(cpu->present&&cpu->added==2);
@@ -278,8 +343,8 @@ static void testMarkerVisibility(void){
  CHECK(cpu.color==gpu.color&&!lstrcmpW(cpu.digits,gpu.digits));
  Surface cpuStamp={0},gpuStamp={0};
  for(int size=12;size<=NUMBER_MAX;size++){
-  CHECK(numberPixels(&cpuStamp,size,cpu.digits,cpu.color,&cfg.tray.style[TI_CPU_TEMP],cpu.unit));
-  CHECK(numberPixels(&gpuStamp,size,gpu.digits,gpu.color,&cfg.tray.style[TI_GPU_TEMP],gpu.unit));
+  CHECK(numberPixels(&cpuStamp,size,cpu.digits,cpu.color,cpu.mark,cpu.unit));
+  CHECK(numberPixels(&gpuStamp,size,gpu.digits,gpu.color,gpu.mark,gpu.unit));
   CHECK(fingerprint(&cpuStamp)!=fingerprint(&gpuStamp));
   CHECK(cpuStamp.bits[(size-1)*size+size/2]==0xffffd15e);
   CHECK(gpuStamp.bits[size/2]==0xff7bd1ff);
@@ -292,12 +357,12 @@ static void testMarkerVisibility(void){
 }
 static void testNumberCost(void){
  cfg=preset(0);
- int size=bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX);
+ int size=trayIconSide();
  HANDLE p=GetCurrentProcess();DWORD gdi=GetGuiResources(p,GR_GDIOBJECTS),user=GetGuiResources(p,GR_USEROBJECTS);
  LARGE_INTEGER freq,t0,t1;QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&t0);
  for(int j=0;j<1000;j++){
   WCHAR value[8];wsprintfW(value,L"%d",24+j%75);
-  HICON icon=numberIcon(size,value,RGB(135,220,200),&cfg.tray.style[j%2],IU_C);
+  HICON icon=numberIcon(size,value,RGB(135,220,200),numberMark(j%2),IU_C);
   CHECK(icon&&DestroyIcon(icon));
  }
  GdiFlush();QueryPerformanceCounter(&t1);
@@ -340,6 +405,15 @@ static void testIconUI(void){
  IconStyle *c=&cfg.tray.style[TI_CPU_TEMP],*g=&cfg.tray.style[TI_GPU_TEMP];
  U64 first=fingerprint(&ui.numbers[0]),second=fingerprint(&ui.numbers[1]);
  CHECK(c->mark==MARK_BOTTOM&&g->mark==MARK_TOP);
+ uxSelect(A_MARK_WEIGHT+MARK_THICK);
+ CHECK(cfg.tray.markWeight[0]==MARK_THICK&&cfg.tray.markWeight[1]==MARK_MEDIUM);
+ CHECK(fingerprint(&ui.numbers[0])!=first&&fingerprint(&ui.numbers[1])==second);
+ uxSelect(A_MARK+MARK_NONE);
+ CHECK(!which(A_MARK_COLOR).id&&!which(A_MARK_WEIGHT).id&&!which(A_MARK_WEIGHT+MARK_THICK).id);
+ uxSelect(A_MARK+MARK_BOTTOM);
+ CHECK(cfg.tray.markWeight[0]==MARK_THICK);
+ uxSelect(A_MARK_WEIGHT+MARK_MEDIUM);
+ CHECK(fingerprint(&ui.numbers[0])==first);
  CHECK(!cfg.tray.units&&!ui.readings[0].unit);
  uxSelect(A_ICON_UNIT);
  CHECK(cfg.tray.units==TI_BIT(TI_CPU_TEMP)&&ui.readings[0].unit==IU_DEGREE&&!ui.readings[1].unit);
@@ -355,6 +429,9 @@ static void testIconUI(void){
  uxSelect(A_MARK+MARK_LEFT);
  CHECK(c->mark==MARK_LEFT&&fingerprint(&ui.numbers[0])!=first&&fingerprint(&ui.numbers[1])==second);
  uxControl(A_MARK_COLOR);
+ first=fingerprint(&ui.numbers[0]);
+ uxSelect(A_MARK_WEIGHT+MARK_THIN);
+ CHECK(fingerprint(&ui.numbers[0])!=first&&fingerprint(&ui.numbers[1])==second);
  Hit warm=uxControl(A_WARM);slide(warm,warm.x+warm.w);CHECK(c->warm==c->hot-1&&valid(&cfg));
  Hit hot=uxControl(A_HOT);slide(hot,hot.x);CHECK(c->hot>c->warm&&valid(&cfg));
  uxSelect(A_TINT+TINT_FIXED);uxSelect(A_SWATCH+3);CHECK(c->fixed==quickInks[3]);
@@ -382,6 +459,7 @@ static void testIconUI(void){
  CHECK(!cfg.tray.panel&&!cfg.tray.appIcon&&cfg.tray.enabled&&cfg.game.key==VK_F3);
  CHECK(cfg.tray.units==(TI_BIT(TI_CPU_TEMP)|TI_BIT(TI_GPU))&&activeUnit(TI_CPU_TEMP)==IU_DEGREE);
  CHECK(c->mark==MARK_LEFT&&cfg.tray.style[TI_GPU].mode==TINT_USAGE&&cfg.tray.font.percent==70);
+ CHECK(cfg.tray.markWeight[0]==MARK_THIN&&cfg.tray.markWeight[1]==MARK_MEDIUM);
  U64 lower=regionFingerprint(215,650);
  data.cpuTemp+=10;drawSettingsPart(TRUE);CHECK(regionFingerprint(215,650)==lower);
  uxSelect(A_NUM_WINDOWS);
@@ -399,10 +477,10 @@ static void testIconUI(void){
  for(int i=0;i<familyCount;i++){
   lstrcpyW(cfg.tray.font.face,families[i]);
   Surface stamp={0};
-  CHECK(numberPixels(&stamp,16,L"88",RGB(220,200,140),NULL,IU_NONE)&&fingerprint(&stamp));
-  CHECK(numberPixels(&stamp,18,L"5.2",RGB(220,200,140),g,IU_GHZ_RU)&&fingerprint(&stamp));
-  CHECK(numberPixels(&stamp,36,L"5.2",RGB(220,200,140),g,IU_GHZ_RU)&&fingerprint(&stamp));
-  CHECK(numberPixels(&stamp,48,L"100",RGB(220,200,140),g,IU_PERCENT)&&fingerprint(&stamp));
+  CHECK(numberPixels(&stamp,16,L"88",RGB(220,200,140),(NumberMark){0},IU_NONE)&&fingerprint(&stamp));
+  CHECK(numberPixels(&stamp,18,L"5.2",RGB(220,200,140),numberMark(TI_GPU_TEMP),IU_GHZ_RU)&&fingerprint(&stamp));
+  CHECK(numberPixels(&stamp,36,L"5.2",RGB(220,200,140),numberMark(TI_GPU_TEMP),IU_GHZ_RU)&&fingerprint(&stamp));
+  CHECK(numberPixels(&stamp,48,L"100",RGB(220,200,140),numberMark(TI_GPU_TEMP),IU_PERCENT)&&fingerprint(&stamp));
   dropSurface(&stamp);
  }
  printf("Icon editor: one font (%d families tested), markers, slider limits, draft/undo, independent modes, F3 OK\n",familyCount);
@@ -410,7 +488,8 @@ static void testIconUI(void){
 static void testIcons(void){
  Config config=cfg,prior=ui.before;Metrics metrics=data;
  int scale=ui.scale,width=ui.width;
- cfg=preset(0);testIconImages();testUnitImages();testUnitPlacement();testMarkerVisibility();testNumberCost();testIconMigrations();testV8History();testNotificationState();testIconSelection();testIconUI();
+ cfg=preset(0);testIconImages();testUnitImages();testUnitPlacement();testMarkWeights();testMarkerVisibility();testNumberCost();
+ testIconMigrations();testOldTrayHistory(V8_SIZE);testOldTrayHistory(V9_SIZE);testNotificationState();testIconSelection();testIconUI();
  cfg=config;data=metrics;ui.before=prior;ui.width=width;ui.scale=scale;
  ui.iconFonts=FALSE;ui.iconIndex=0;showPage(PG_PLACE);selectCurrentFace();drawSettings();
 }

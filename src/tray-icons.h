@@ -10,6 +10,7 @@ typedef struct {
  COLORREF color;
  int value;
  IconUnit unit;
+ NumberMark mark;
 } IconReading;
 static int metricValue(int i,const Metrics *m){
  switch(i){
@@ -36,7 +37,7 @@ static COLORREF readingColor(const IconStyle *style,const Metrics *m,int value){
 static IconReading iconReading(int i,const Metrics *m){
  IconReading r={0};
  int value=metricValue(i,m);
- r.value=value;r.color=readingColor(&cfg.tray.style[i],m,value);
+ r.mark=numberMark(i);r.value=value;r.color=readingColor(&cfg.tray.style[i],m,value);
  if(value<0){
   lstrcpyW(r.digits,L"-");
   PCWSTR missing=L"Нет данных";
@@ -72,7 +73,7 @@ typedef struct {
  COLORREF color;
  WCHAR digits[8],tip[128];
  NumberFont font;
- IconStyle style;
+ NumberMark mark;
 } SentIcon;
 static SentIcon sentIcons[TI_COUNT];
 static BOOL mainIconActive;
@@ -104,14 +105,13 @@ static BOOL syncMetric(int i,BOOL show,int size){
   old->active=FALSE;return FALSE;
  }
  wsprintfW(entry.szTip,L"%s  ·  %s\nTinyTray",metricNames[i],value.detail);
- const IconStyle *style=&cfg.tray.style[i];
  BOOL imageChanged=!old->active||old->size!=size||old->color!=value.color||
-                   old->unit!=value.unit||lstrcmpW(value.digits,old->digits)||!sameMark(style,&old->style)||
+                   old->unit!=value.unit||lstrcmpW(value.digits,old->digits)||!sameMark(value.mark,old->mark)||
                    !sameNumberFont(&cfg.tray.font,&old->font);
  if(!imageChanged&&!lstrcmpW(entry.szTip,old->tip))return TRUE;
  entry.uFlags=NIF_TIP|NIF_MESSAGE;entry.uCallbackMessage=TRAY_EVENT;
  if(imageChanged){
-  entry.hIcon=numberIcon(size,value.digits,value.color,style,value.unit);
+  entry.hIcon=numberIcon(size,value.digits,value.color,value.mark,value.unit);
   if(!entry.hIcon)return old->active;
   entry.uFlags|=NIF_ICON;
  }
@@ -121,7 +121,7 @@ static BOOL syncMetric(int i,BOOL show,int size){
  if(entry.hIcon)DestroyIcon(entry.hIcon);
  old->active=ok;
  if(ok){
-  old->size=size;old->unit=value.unit;old->color=value.color;old->style=*style;old->font=cfg.tray.font;
+  old->size=size;old->unit=value.unit;old->color=value.color;old->mark=value.mark;old->font=cfg.tray.font;
   lstrcpyW(old->digits,value.digits);lstrcpyW(old->tip,entry.szTip);
  }
  return ok;
@@ -130,7 +130,7 @@ static void updateTrayIcons(void){
  if(!host||ni.hWnd!=host)return;
  unsigned selected=selectedIcons(&cfg);
  BOOL any=FALSE;
- int size=selected?bound(GetSystemMetrics(SM_CXSMICON),12,NUMBER_MAX):0;
+ int size=selected?trayIconSide():0;
  for(int i=0;i<TI_COUNT;i++)if(syncMetric(i,(selected&TI_BIT(i))!=0,size))any=TRUE;
  // The user must always have a way back into settings, even if a game ends.
  setMainIcon(!any||cfg.tray.appIcon);
