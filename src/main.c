@@ -145,6 +145,7 @@ static void refresh(void){
   refreshSensors();sensorStatus();
   if(settings)updateSettings();
  }
+ updateLoads(FALSE);
  if(trackFrames!=framesWanted()||hardwareBefore!=(sensorMask!=0)||(!settings&&!trackFrames&&session))syncTimers();
  updateTrayIcons();
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);

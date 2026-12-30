@@ -76,6 +76,15 @@ static TrayOptions trayDefaults(void){
  }
  return t;
 }
+// These are display preferences. The time series below never goes into a profile.
+#define LOAD_CAPACITY 180
+enum { PLOT_GPU,PLOT_RAM,LOAD_PLOTS };
+enum { PLOT_LINE,PLOT_BARS };
+enum { PLOT_BLOCK_COLOR,PLOT_BY_LOAD,PLOT_CUSTOM };
+typedef struct {
+ int enabled,style,scale,seconds,width,height,tint;
+ COLORREF color;
+} LoadPlot;
 typedef struct {
  DWORD version;
  int enabled[BLOCKS], order[BLOCKS], show[OPTIONS];
@@ -89,6 +98,7 @@ typedef struct {
  int titleWeight,valueWeight,storedOpacity;
  GameOptions game;
  TrayOptions tray;
+ LoadPlot plots[LOAD_PLOTS];
 } Config;
 static unsigned selectedIcons(const Config *c){return c->tray.enabled?c->tray.selected:0;}
 
@@ -101,7 +111,9 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x5454000au
+#define CONFIG_VERSION 0x5454000bu
+#define V10_SIZE offsetof(Config,plots)
+_Static_assert(V10_SIZE==1484,"v10 profile compatibility");
 #define V9_SIZE offsetof(Config,tray.markWeight)
 _Static_assert(V9_SIZE==1444,"v9 profile compatibility");
 #define V8_SIZE offsetof(Config,tray.units)
@@ -114,6 +126,15 @@ _Static_assert(V6_SIZE==948,"v6 profile compatibility");
 _Static_assert(V5_SIZE==872,"Profile compatibility");
 #define COUNT(a) ((int)(sizeof(a)/sizeof((a)[0])))
 static int bound(int x,int a,int b){return x<a?a:x>b?b:x;}
+static void defaultPlots(Config *c){
+ for(int i=0;i<LOAD_PLOTS;i++){
+  c->plots[i]=(LoadPlot){.width=min(c->graphWidth,90),.height=c->graphHeight,.seconds=c->seconds,
+                         .color=c->color[GPU_COLOR+i]};
+ }
+}
+static BOOL loadPlotEnabled(const Config *c,int i){
+ return c->enabled[BLOCK_GPU+i]&&c->plots[i].enabled;
+}
 static Config preset(int type){
  Config c={0};
  c.version=CONFIG_VERSION;
@@ -135,7 +156,7 @@ static Config preset(int type){
   c.show[O_FPS]=c.show[O_CPU]=c.show[O_GPU]=c.show[O_MEMPERCENT]=1;
   c.show[O_LABEL]=c.show[O_SEP]=c.show[O_BOLD]=1;
  }
- c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();
+ c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();defaultPlots(&c);
  return c;
 }
 static BOOL valid(const Config *p){
@@ -159,6 +180,13 @@ static BOOL valid(const Config *p){
      s->warm<1||s->warm>=s->hot||s->hot>maxThreshold(i,s->mode)||s->fixed>0xffffff||
      (unsigned)s->mark>=MARK_COUNT||s->marker>0xffffff)return FALSE;
   for(int j=0;j<3;j++)if(s->level[j]>0xffffff)return FALSE;
+ }
+ for(int i=0;i<LOAD_PLOTS;i++){
+  const LoadPlot *plot=&p->plots[i];
+  if((unsigned)plot->enabled>1||(unsigned)plot->style>PLOT_BARS||(unsigned)plot->scale>1||
+     (unsigned)plot->tint>PLOT_CUSTOM||plot->color>0xffffff||
+     plot->seconds<10||plot->seconds>LOAD_CAPACITY||plot->width<36||plot->width>260||
+     plot->height<8||plot->height>36)return FALSE;
  }
  for(int j=0;j<OPTIONS;j++)if((unsigned)p->show[j]>1)return FALSE;
  for(int j=0;j<COLORS;j++)if(p->color[j]>0xffffff)return FALSE;
@@ -194,7 +222,10 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
   c->tray.units=0;c->tray.compactTemps=TI_TEMPS;
  }else if(n==V9_SIZE&&c->version==0x54540009u){
   c->version=CONFIG_VERSION;
+ }else if(n==V10_SIZE&&c->version==0x5454000au){
+  c->version=CONFIG_VERSION;
  }else if(n!=sizeof(*c))return FALSE;
+ if(n<=V10_SIZE)defaultPlots(c);
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
  if(n<=V7_SIZE)c->tray=trayDefaults();
  else if(n<=V9_SIZE)for(int i=0;i<TI_COUNT;i++)c->tray.markWeight[i]=MARK_MEDIUM;
@@ -236,12 +267,14 @@ static void loadConfig(void){
  if(!RegGetValueW(HKEY_CURRENT_USER,regPath,L"Right",RRF_RT_REG_DWORD,NULL,&v,&n))cfg.side=!!v;
  if(!RegGetValueW(HKEY_CURRENT_USER,regPath,L"Slow",RRF_RT_REG_DWORD,NULL,&v,&n)&&v)cfg.period=3;
 }
+#include "load-history.h"
 typedef struct {
  int cpu, peak, num, cores[64], clock, fastest, cpuTemp;
  int gpu, gpuTemp, vram, vramTotal, ram, ramTotal, ramPct;
  int fps, low, high, generated, count;
  WCHAR tech[12];
  int values[180], lows[180];
+ LoadHistory loads[LOAD_PLOTS];
 } Metrics;
 static Metrics data;
 static WCHAR tempSource[128];
@@ -267,5 +300,6 @@ static Metrics example(BOOL withFG){
  m.values[16]=119;m.values[17]=20;m.values[18]=144;m.values[20]=37;m.values[21]=3;
  m.values[22]=42;m.lows[16]=2;m.lows[19]=12;m.lows[22]=3;
  if(withFG){m.generated=288;lstrcpyW(m.tech,L"DLSS");}
+ exampleLoads(m.loads);
  return m;
 }

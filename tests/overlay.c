@@ -157,7 +157,10 @@ static void graphBench(void){
  }
  Config restore=cfg;
  cfg.show[O_PEAK]=cfg.show[O_EXTREMA]=cfg.show[O_HISTORY]=1;
- cfg.show[O_FPS]=cfg.show[O_FG]=cfg.show[O_SCALE]=1;
+ cfg.show[O_FPS]=cfg.show[O_FG]=cfg.show[O_SCALE]=cfg.show[O_CORES]=1;
+ for(int i=0;i<BLOCKS;i++)cfg.enabled[i]=1;
+ cfg.plots[PLOT_GPU].enabled=cfg.plots[PLOT_RAM].enabled=1;
+ cfg.plots[PLOT_GPU].style=PLOT_BARS;cfg.plots[PLOT_GPU].tint=PLOT_BY_LOAD;
  updateGame(fixture,TRUE);
  state(TRUE);
  HANDLE p=GetCurrentProcess();FILETIME c,e,k0,k1,u0,u1;
@@ -167,11 +170,13 @@ static void graphBench(void){
  int count=250;
  for(int n=0;n<count;n++){
   data.fps=139+n%11;data.generated=data.fps*2;data.low=n%13?137:6;history(&data);
+  pushLoad(&data.loads[PLOT_GPU],LOAD_CAPACITY+n,30+n%71);
+  pushLoad(&data.loads[PLOT_RAM],LOAD_CAPACITY+n,50+n%11);
   updateGame(fixture,TRUE);
  }
  QueryPerformanceCounter(&t1);GetProcessTimes(p,&c,&e,&k1,&u1);
  double seconds=(double)(ft(k1)+ft(u1)-ft(k0)-ft(u0))/1e7;
- printf("Synthetic graph + FG, %d redraws at %dx%d, wall %.3f ms/paint, CPU %.3f ms/paint, %.5f%% PC if 1 Hz (render only)\n",
+ printf("FPS, CPU, GPU and RAM graphs + FG, %d redraws at %dx%d, wall %.3f ms/paint, CPU %.3f ms/paint, %.5f%% PC if 1 Hz (render only)\n",
    count,hud.pixels.w,hud.pixels.h,(t1.QuadPart-t0.QuadPart)*1000./freq.QuadPart/count,seconds*1000./count,seconds*100/count/GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
  ASSERT_OK(GetGuiResources(p,GR_GDIOBJECTS)<=gdi+1);
  cfg=restore;data=prior;
@@ -336,12 +341,34 @@ static void testTray(void){
  SetWindowLongPtrW(host,GWLP_WNDPROC,(LONG_PTR)previousHostProc);
  puts("Native tray: repeated right-click, open dropdown, editor open/minimized, numeric click, per-icon marks, startup draft, Windows font and FPS/ETW trial OK");
 }
+static void nativePlotFlow(void){
+ Config draft=cfg;
+ cfg.enabled[BLOCK_GPU]=cfg.enabled[BLOCK_RAM]=1;
+ cfg.plots[PLOT_GPU].enabled=cfg.plots[PLOT_RAM].enabled=0;
+ clickControl(A_TAB+PG_METERS);clickControl(A_PICK+BLOCK_GPU);clickControl(A_PLOT_OPEN);
+ ASSERT_OK(ui.page==PG_PLOTS&&ui.selected==BLOCK_GPU&&!plotShown(BLOCK_GPU));
+ clickControl(A_PLOT_STYLE+PLOT_BARS);clickControl(A_PLOT_TINT+PLOT_BY_LOAD);
+ dragToEnd(A_PLOT_SECONDS);dragToEnd(A_PLOT_HEIGHT);
+ ASSERT_OK(!plotShown(BLOCK_GPU)&&cfg.plots[PLOT_GPU].seconds==180&&cfg.plots[PLOT_GPU].height==36);
+ clickControl(A_PLOT_ENABLE+BLOCK_GPU);clickControl(A_PLOT_ENABLE+BLOCK_RAM);
+ clickControl(A_PLOT_SCALE);dragToEnd(A_PLOT_WIDTH);clickControl(A_PREVIEW_GAME);pump(60);
+ ASSERT_OK(ui.selected==BLOCK_RAM&&previewInGame()&&ui.exampleVisible);
+ ASSERT_OK(plotShown(BLOCK_GPU)&&plotShown(BLOCK_RAM)&&cfg.plots[PLOT_RAM].scale);
+ ASSERT_OK(cfg.plots[PLOT_RAM].width==260&&cfg.plots[PLOT_GPU].style==PLOT_BARS);
+ ASSERT_OK(data.loads[PLOT_GPU].count&&data.loads[PLOT_RAM].count&&ui.live.dc);
+ clickControl(A_TAB+PG_GAME);clickControl(A_NATIVE);checkSamplePosition();
+ clickControl(A_TAB+PG_METERS);clickControl(A_SECTION+PG_PLOTS);
+ clickControl(A_PLOT_ENABLE+BLOCK_RAM);clickControl(A_PLOT_ENABLE+BLOCK_GPU);pump(60);
+ ASSERT_OK(!data.loads[PLOT_RAM].count&&!data.loads[PLOT_GPU].count);
+ cfg=draft;clickControl(A_TAB+PG_PLACE);
+ puts("Native graph cards, switches, drags, live sampling, 1:1 in-game preview and independent stop OK");
+}
 static void settingsFlow(void){
  Config initial=cfg;
  int writes=saveFailures;
  uiRegister();openSettings();pump(40);
  ASSERT_OK(settings&&IsWindowVisible(settings)&&ui.page==PG_PLACE&&which(A_AUTO).id);
- testTray();
+ testTray();nativePlotFlow();
  clickControl(A_NATIVE);ASSERT_OK(traySample);
  SendMessageW(settings,WM_TIMER,TIMER_TRAY_SAMPLE,0);UpdateWindow(settings);
  ASSERT_OK(!traySample&&ui.page==PG_PLACE);
@@ -415,10 +442,14 @@ int wmain(int argc,WCHAR **argv){
  ASSERT_OK(!memcmp(&committed,&originalConfig,sizeof committed));cfg=originalConfig;
  puts("Denied profile write leaves previous shortcut and committed profile intact");
  settingsFlow();
+ cfg.enabled[BLOCK_GPU]=cfg.enabled[BLOCK_RAM]=1;
+ cfg.plots[PLOT_GPU].enabled=cfg.plots[PLOT_RAM].enabled=1;
  cfg.tray.panel=0;cfg.tray.enabled=1;cfg.tray.selected=TI_TEMPS;refresh();pump(60);
  ASSERT_OK(!trackFrames&&sensorMask==(S_TEMP|S_GPU_TEMP));
  press();state(TRUE);ASSERT_OK(trackFrames&&(sensorMask&S_CPU));
+ ASSERT_OK(data.loads[0].count&&data.loads[1].count);
  press();state(FALSE);ASSERT_OK(!trackFrames&&sensorMask==(S_TEMP|S_GPU_TEMP));
+ ASSERT_OK(!data.loads[0].count&&!data.loads[1].count);
  cfg.tray.enabled=0;refresh();ASSERT_OK(!sensorMask&&!trackFrames&&!target);
  press();state(TRUE);ASSERT_OK(trackFrames&&sensorMask);
  press();state(FALSE);ASSERT_OK(!sensorMask&&!trackFrames&&!target);

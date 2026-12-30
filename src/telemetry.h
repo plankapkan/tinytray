@@ -35,11 +35,11 @@ static unsigned stripSensors(const Config *c){
   if(on[O_CPUTEMP])bits|=S_TEMP;
  }
  if(c->enabled[BLOCK_GPU]){
-  if(on[O_GPU])bits|=S_GPU;
+  if(on[O_GPU]||c->plots[PLOT_GPU].enabled)bits|=S_GPU;
   if(on[O_GPUTEMP])bits|=S_GPU_TEMP;
   if(on[O_USEDVRAM]||on[O_TOTALVRAM])bits|=S_VRAM;
  }
- if(c->enabled[BLOCK_RAM]&&(on[O_USEDMEM]||on[O_TOTALMEM]||on[O_MEMPERCENT]))bits|=S_RAM;
+ if(c->enabled[BLOCK_RAM]&&(on[O_USEDMEM]||on[O_TOTALMEM]||on[O_MEMPERCENT]||c->plots[PLOT_RAM].enabled))bits|=S_RAM;
  return bits;
 }
 static unsigned wantedSensors(const Config *c){
@@ -48,6 +48,21 @@ static unsigned wantedSensors(const Config *c){
  // The number picker shows live values even for metrics hidden in the strip.
  if(iconPickerVisible())bits|=S_CPU|S_CORES|S_CLOCK|S_TEMP|S_GPU_ALL|S_RAM;
  return bits;
+}
+// Reuse the hardware poll. A repaint or a drag must never add a sample.
+static void updateLoads(BOOL newSample){
+ if(!cfg.plots[PLOT_GPU].enabled&&!cfg.plots[PLOT_RAM].enabled&&
+    !data.loads[PLOT_GPU].count&&!data.loads[PLOT_RAM].count)return;
+ BOOL visible=stripNeeded(&cfg);
+ DWORD second=(DWORD)(GetTickCount64()/1000);
+ for(int i=0;i<LOAD_PLOTS;i++){
+  LoadHistory *s=&data.loads[i];
+  if(!visible||!loadPlotEnabled(&cfg,i)){s->count=s->next=0;continue;}
+  if(newSample||!s->count){
+   int value=i==PLOT_GPU?data.gpu:data.ramTotal?data.ramPct:-1;
+   pushLoad(s,second,value);
+  }
+ }
 }
 static void *dev;
 static HMODULE nvModule;
@@ -194,6 +209,7 @@ static void sample(void){
   data.vram=gib10((ULONGLONG)(m[2]-m[5])*1024);
   data.vramTotal=gib10((ULONGLONG)m[1]*1024);
  }
+ updateLoads(TRUE);
 }
 static void refreshSensors(void){
  if(sensorMask!=wantedSensors(&cfg))sample();

@@ -274,23 +274,33 @@ static void testIconMigrations(void){
  bad=v7;bad.tray.font.weight=2048;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.outline=-1;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.face[LF_FACESIZE-1]=L'a';CHECK(!valid(&bad));
- puts("v7 -> v10: all fields, F3, five saved history entries and input validation OK");
+ puts("v7 -> v11: all fields, F3, five saved history entries and input validation OK");
 }
 static void testOldTrayHistory(DWORD size){
  Config old=preset(0);
- old.version=size==V9_SIZE?0x54540009u:0x54540008u;old.game.key=VK_F3;old.game.modifiers=0;
+ int version=size==V10_SIZE?10:size==V9_SIZE?9:8;
+ old.version=0x54540000u+version;old.game.key=VK_F3;old.game.modifiers=0;
  old.tray.panel=0;old.tray.enabled=1;old.tray.selected=TI_TEMPS|TI_BIT(TI_GPU);
  old.tray.font=(NumberFont){L"Calibri",600,90,0};
  old.tray.style[TI_GPU_TEMP].mark=MARK_BOTTOM;
  old.tray.style[TI_CPU_TEMP].marker=RGB(240,197,72);
- if(size==V9_SIZE){old.tray.units=TI_TEMPS;old.tray.compactTemps=TI_BIT(TI_GPU_TEMP);}
+ if(size>=V9_SIZE){old.tray.units=TI_TEMPS;old.tray.compactTemps=TI_BIT(TI_GPU_TEMP);}
+ if(size==V10_SIZE){
+  old.tray.markWeight[TI_CPU_TEMP]=MARK_THICK;
+  old.graphWidth=50;old.graphHeight=16;old.seconds=35;
+ }
  Config current=old;
+ memset(current.plots,0xff,sizeof current.plots);
  if(size==V8_SIZE)current.tray.units=current.tray.compactTemps=~0u;
- current.tray.markWeight[TI_CPU_TEMP]=-1;
+ if(size<V10_SIZE)current.tray.markWeight[TI_CPU_TEMP]=-1;
  CHECK(decodeConfig(&current,size,TRUE)&&valid(&current));
  CHECK(!memcmp((const BYTE*)&current+4,(const BYTE*)&old+4,size-4));
  CHECK(current.tray.units==old.tray.units&&current.tray.compactTemps==old.tray.compactTemps);
- for(int j=0;j<TI_COUNT;j++)CHECK(current.tray.markWeight[j]==MARK_MEDIUM);
+ CHECK(!memcmp(current.tray.markWeight,old.tray.markWeight,sizeof old.tray.markWeight));
+ for(int i=0;i<LOAD_PLOTS;i++){
+  CHECK(!current.plots[i].enabled&&current.plots[i].seconds==old.seconds);
+  CHECK(current.plots[i].height==old.graphHeight&&current.plots[i].width==min(old.graphWidth,90));
+ }
  Config bad=current;bad.tray.units=TI_BIT(TI_COUNT);CHECK(!valid(&bad));
  bad=current;bad.tray.compactTemps=TI_BIT(TI_CPU);CHECK(!valid(&bad));
  bad=current;bad.tray.markWeight[0]=-1;CHECK(!valid(&bad));
@@ -313,11 +323,12 @@ static void testOldTrayHistory(DWORD size){
   RestorePoint *pt=&ui.history.items[i];
   CHECK(pt->config.tray.font.percent==85+i&&!pt->config.tray.panel&&pt->config.tray.enabled);
   CHECK(!lstrcmpW(pt->config.tray.font.face,L"Calibri")&&pt->config.tray.units==old.tray.units);
-  CHECK(pt->config.tray.compactTemps==old.tray.compactTemps&&pt->config.tray.markWeight[0]==MARK_MEDIUM);
+  CHECK(pt->config.tray.compactTemps==old.tray.compactTemps&&pt->config.tray.markWeight[0]==old.tray.markWeight[0]);
+  CHECK(!pt->config.plots[PLOT_GPU].enabled&&!pt->config.plots[PLOT_RAM].enabled);
   CHECK(pt->time.dwLowDateTime==271+(DWORD)i&&pt->config.game.key==VK_F3);
  }
  testHistory=saved;ui.historyLoaded=FALSE;ui.history=(StyleHistory){0};
- printf("v%d -> v10: preserved icon settings, typeface, units and five history entries, medium markers OK\n",size==V9_SIZE?9:8);
+ printf("v%d -> v11: preserved icon settings, typeface, units and five history entries, charts off OK\n",version);
 }
 static void testNotificationState(void){
  NOTIFYICONDATAW prev=ni;
@@ -532,7 +543,8 @@ static void testIcons(void){
  Config config=cfg,prior=ui.before;Metrics metrics=data;
  int scale=ui.scale,width=ui.width;
  cfg=preset(0);testIconImages();testUnitImages();testIconParity();testUnitPlacement();testMarkWeights();testMarkerVisibility();testNumberCost();
- testIconMigrations();testOldTrayHistory(V8_SIZE);testOldTrayHistory(V9_SIZE);testNotificationState();testIconSelection();testIconUI();
+ testIconMigrations();testOldTrayHistory(V8_SIZE);testOldTrayHistory(V9_SIZE);testOldTrayHistory(V10_SIZE);
+ testNotificationState();testIconSelection();testIconUI();
  cfg=config;data=metrics;ui.before=prior;ui.width=width;ui.scale=scale;
  ui.iconFonts=FALSE;ui.iconIndex=0;showPage(PG_PLACE);selectCurrentFace();drawSettings();
 }

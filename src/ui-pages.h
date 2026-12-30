@@ -1,3 +1,4 @@
+#include "ui-plots.h"
 static void pageMeters(void){
  int x=UI_X,y=UI_Y,w=UI_COL;
  section(x,y,w,L"Порядок блоков");
@@ -34,12 +35,23 @@ static void pageMeters(void){
     L"FPS появится, когда игра начнёт выводить кадры. Если FPS нет или нужны минимум, максимум и оценка генерации, попробуйте ETW.";
   hint(x,pos+13,w,62,help);
   button(A_GO_INPUT,x,pos+88,193,36,L"Настроить сбор FPS",FALSE);
+  button(A_PLOT_OPEN,x+205,pos+88,193,36,L"Настроить график",FALSE);
  }else if(id==BLOCK_CPU){
   hint(x,pos+11,w,52,L"Столбики показывают загрузку логических процессоров. Температура доступна при наличии датчика.");
   button(A_GO_INPUT,x,pos+66,193,36,L"Проверить датчики",FALSE);
- }else hint(x,pos+18,w,90,id==BLOCK_GPU?
-   L"Драйвер NVIDIA сообщает загрузку, температуру и объём памяти. Недоступные данные скрываются.":
-   L"Можно показать занятую и полную память в гигабайтах или оставить только процент загрузки.");
+  button(A_PLOT_OPEN,x+205,pos+66,193,36,L"Настроить график",FALSE);
+ }else{
+  rule(x,pos,w);
+  BOOL on=plotShown(id);
+  if(isHot(A_PLOT_OPEN))box(x-7,pos+1,w+14,42,6,UI_LIFT);
+  txt(U_TEXT,x,pos,w-100,44,UI_FG,id==BLOCK_GPU?L"График загрузки GPU":L"График занятой памяти",DT_LEFT);
+  txt(U_SM_BOLD,x+w-103,pos,76,44,on?UI_LIME:UI_SUB,on?L"Вкл.":L"Выкл.",DT_RIGHT);
+  txt(U_ICON,x+w-20,pos,20,44,UI_SUB,L"\uE76C",DT_RIGHT);
+  hit(A_PLOT_OPEN,x-7,pos,w+14,44);
+  hint(x,pos+61,w,90,id==BLOCK_GPU?
+    L"Драйвер NVIDIA сообщает загрузку, температуру и объём памяти. Недоступные данные скрываются.":
+    L"Можно показать занятую и полную память в гигабайтах или оставить только процент загрузки.");
+ }
 }
 static void pageLook(void){
  int x=UI_X,w=UI_COL,y=UI_Y;
@@ -70,21 +82,6 @@ static void pageColor(void){
   hit(key,x,y,w,54);
  }
  button(A_PALETTE,UI_X,UI_Y+338,221,37,L"Вернуть цвета Steam",FALSE);
-}
-static void pagePlots(void){
- int x=UI_X,y=UI_Y,w=UI_COL;
- section(x,y,w,L"Частота кадров");
- slider(A_SECONDS,x,y+43,w,L"Длина истории",&cfg.seconds,10,180,L" с");
- slider(A_GWIDTH,x,y+112,w,L"Ширина графика FPS",&cfg.graphWidth,36,260,L" пкс");
- slider(A_THRESH,x,y+181,w,L"Порог просадки от среднего FPS",&cfg.threshold,10,90,L"%");
- slider(A_GHEIGHT,x,y+250,w,L"Высота обоих графиков",&cfg.graphHeight,8,36,L" пкс");
- hint(x,y+310,w,86,L"Если минимальный FPS за секунду падает ниже порога, на графике появляется красная отметка. Для этого нужны покадровые данные ETW.");
- x=UI_SECOND;w=UI_R-x;
- section(x,y,w,L"Ядра процессора");
- slider(A_CWIDTH,x,y+43,w,L"Ширина столбика",&cfg.barWidth,1,6,L" пкс");
- slider(A_CMAX,x,y+112,w,L"Верхняя граница загрузки",&cfg.barScale,80,200,L"%");
- toggle(O_SORT,x,y+185,w,39);
- hint(x,y+247,w,86,L"При частоте выше базовой Windows может показать больше 100%. Увеличьте верхнюю границу, чтобы различать такие пики.");
 }
 static int availableWidth(void){
  Slot area=currentSlot(0);return max(0,area.right-area.left);

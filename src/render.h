@@ -122,6 +122,10 @@ static void memoryText(Paint *p,int used,int total,BOOL showUsed,BOOL showTotal,
  }
  if(cfg.show[O_UNIT]){p->x+=px(p,2);word(p,F_UNIT,UNIT,cfg.show[O_LATIN]?L"GB":L"Гб");}
 }
+static COLORREF usageColor(int u){
+ return u<16?cfg.color[BAR_LOW]:u<60?blend(cfg.color[BAR_LOW],cfg.color[BAR_MID],(u-16)*100/44):
+     blend(cfg.color[BAR_MID],cfg.color[BAR_HIGH],(u-60)*100/40);
+}
 static void coreBars(Paint *p){
  int n=p->m->num;
  if(!n)return;
@@ -136,8 +140,7 @@ static void coreBars(Paint *p){
   }
   for(int a=0;a<h;a++){
    int u=100*a/h;
-   COLORREF color=u<16?cfg.color[BAR_LOW]:u<60?blend(cfg.color[BAR_LOW],cfg.color[BAR_MID],(u-16)*100/44):
-     blend(cfg.color[BAR_MID],cfg.color[BAR_HIGH],(u-60)*100/40);
+   COLORREF color=usageColor(u);
    for(int j=0;j<n;j++){
     int level=bound((cores[j]*h+cfg.barScale/2)/cfg.barScale,1,h);
     if(a<level)fill(p->dc,p->x+j*(w+1),top+h-1-a,w,1,ink(p,color));
@@ -150,9 +153,16 @@ static int graphY(int v,int lo,int hi,int y,int h){
  return y+h-1-MulDiv(bound(v,lo,hi)-lo,h-1,max(1,hi-lo));
 }
 static BOOL stutter(int low,int avg){return low>0 && low*100<avg*cfg.threshold;}
-static void chart(Paint *p){
+static void chartScale(Paint *p,int lo,int hi,COLORREF color){
+ if(p->pass){
+  WCHAR s[16];int x=p->x+px(p,3);
+  wsprintfW(s,L"%d",hi);writeAt(p,x,p->y+p->rowH/2-1,F_AXIS,color,s);
+  wsprintfW(s,L"%d",lo);writeAt(p,x,p->y+p->rowH/2+max(6,px(p,10)),F_AXIS,color,s);
+ }
+ p->x+=px(p,6)+textWidth(p,F_AXIS,L"888");
+}
+static void fpsHistory(Paint *p,int w,int h,BOOL scale){
  const Metrics *m=p->m;
- int w=max(24,px(p,p->shrink?cfg.graphWidth*2/3:cfg.graphWidth)),h=min(p->rowH-2,max(6,px(p,cfg.graphHeight)));
  int first=max(0,m->count-cfg.seconds),lo=INT_MAX,hi=0;
  int y=p->y+(p->rowH-h)/2;
  if(p->pass){
@@ -179,15 +189,15 @@ static void chart(Paint *p){
    SetPixelV(p->dc,x,top,ink(p,cfg.color[AVERAGE]));lastX=x;lastY=top;
   }
   SelectObject(p->dc,old);
-  if(cfg.show[O_SCALE]){
-   WCHAR s[16];int x=p->x+w+px(p,3);
-   wsprintfW(s,L"%d",hi);writeAt(p,x,p->y+p->rowH/2-1,F_AXIS,cfg.color[AVERAGE],s);
-   wsprintfW(s,L"%d",lo);writeAt(p,x,p->y+p->rowH/2+max(6,px(p,10)),F_AXIS,cfg.color[AVERAGE],s);
-  }
  }
  p->x+=w;
- if(cfg.show[O_SCALE])p->x+=px(p,6)+textWidth(p,F_AXIS,L"888");
+ if(scale)chartScale(p,lo,hi,cfg.color[AVERAGE]);
 }
+static void chart(Paint *p){
+ int w=max(24,px(p,p->shrink?cfg.graphWidth*2/3:cfg.graphWidth)),h=min(p->rowH-2,max(6,px(p,cfg.graphHeight)));
+ fpsHistory(p,w,h,cfg.show[O_SCALE]);
+}
+#include "load-plot.h"
 
 static void block(Paint *p,int id){
  const Metrics *m=p->m;int *on=cfg.show;
@@ -241,9 +251,11 @@ static void block(Paint *p,int id){
  }else if(id==BLOCK_GPU){
   BOOL load=on[O_GPU]&&m->gpu>=0,temp=on[O_GPUTEMP]&&m->gpuTemp>=0;
   BOOL mem=m->vram>=0&&(on[O_USEDVRAM]||on[O_TOTALVRAM]);
-  if(!load&&!temp&&!mem)return;
+  BOOL plot=cfg.plots[PLOT_GPU].enabled&&m->gpu>=0;
+  if(!load&&!temp&&!mem&&!plot)return;
   label(p,GPU_COLOR,L"GPU");int a=p->x;
   if(load){wsprintfW(s,L"%d%%",m->gpu);word(p,F_VALUE,VALUE,s);}
+  if(plot){if(p->x>a)p->x+=spacing;loadChart(p,PLOT_GPU);}
   if(temp){
    if(p->x>a)p->x+=2*spacing+px(p,3);
    temperature(p,m->gpuTemp);
@@ -253,13 +265,15 @@ static void block(Paint *p,int id){
    memoryText(p,m->vram,m->vramTotal,on[O_USEDVRAM],on[O_TOTALVRAM],SECONDARY);
   }
  }else if(id==BLOCK_RAM){
-  if(!m->ramTotal||(!on[O_USEDMEM]&&!on[O_TOTALMEM]&&!on[O_MEMPERCENT]))return;
+  BOOL plot=cfg.plots[PLOT_RAM].enabled;
+  if(!m->ramTotal||(!on[O_USEDMEM]&&!on[O_TOTALMEM]&&!on[O_MEMPERCENT]&&!plot))return;
   label(p,RAM_COLOR,L"RAM");int a=p->x;
   if(on[O_USEDMEM]||on[O_TOTALMEM])memoryText(p,m->ram,m->ramTotal,on[O_USEDMEM],on[O_TOTALMEM],VALUE);
   if(on[O_MEMPERCENT]){
    if(p->x>a)p->x+=spacing;
    wsprintfW(s,L"%d%%",m->ramPct);word(p,F_VALUE,VALUE,s);
   }
+  if(plot){if(p->x>a)p->x+=spacing;loadChart(p,PLOT_RAM);}
  }
 }
 static int lineWidth(Layout *l,int begin,int end,int sep){
@@ -270,6 +284,9 @@ static int lineWidth(Layout *l,int begin,int end,int sep){
 static void measure(Paint *p,Layout *l,int limit,int availableH){
  p->shrink=FALSE;
  int size=min(cfg.fontSize,availableH-2);
+ int graphHeight=cfg.graphHeight;
+ if(loadPlotEnabled(&cfg,PLOT_GPU)&&p->m->gpu>=0)graphHeight=max(graphHeight,cfg.plots[PLOT_GPU].height);
+ if(loadPlotEnabled(&cfg,PLOT_RAM)&&p->m->ramTotal)graphHeight=max(graphHeight,cfg.plots[PLOT_RAM].height);
  for(;;){
   ZeroMemory(l,sizeof *l);
   fonts(p,size);l->size=size;l->padRAM=p->shrink?0:px(p,9);
@@ -283,7 +300,7 @@ static void measure(Paint *p,Layout *l,int limit,int availableH){
   if(!l->n){freeFonts(p);return;}
   p->x=0;divider(p);int sep=p->x;
   l->pad=max(1,px(p,cfg.padding));
-  l->lineH=max(size+max(2,px(p,7)),px(p,cfg.graphHeight)+2);
+  l->lineH=max(size+max(2,px(p,7)),px(p,graphHeight)+2);
   l->rows=1;l->start[1]=l->start[2]=l->n;
   l->lineWidth[0]=lineWidth(l,0,l->n,sep);
   // Auto uses the actual contiguous space on either side of Start. Try the

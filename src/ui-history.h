@@ -12,7 +12,8 @@ static BOOL readHistory(void){
  // the old stride before expanding the entries into the current structure.
  DWORD size=n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)?V7_SIZE:
             n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V8_SIZE)?V8_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V9_SIZE)?V9_SIZE:0;
+            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V9_SIZE)?V9_SIZE:
+            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V10_SIZE)?V10_SIZE:0;
  if(rc==ERROR_SUCCESS&&size&&
     h.count>=0&&h.count<=HISTORY_COUNT){
   StyleHistory expanded={.count=h.count};

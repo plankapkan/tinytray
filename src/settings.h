@@ -162,7 +162,24 @@ static void act(int id){
  else if(id>=A_TITLEWT&&id<A_TITLEWT+4){cfg.titleWeight=weights[id-A_TITLEWT];cfg.show[O_BOLD]=cfg.titleWeight>=600;}
  else if(id>=A_VALUEWT&&id<A_VALUEWT+4){cfg.valueWeight=weights[id-A_VALUEWT];cfg.show[O_BOLDVALUE]=cfg.valueWeight>=600;}
  else if(id>=A_PICK&&id<A_PICK+4)ui.selected=id-A_PICK;
- else if(id>=A_TOGGLE&&id<A_TOGGLE+4){
+ else if(id==A_PLOT_OPEN){showPage(PG_PLOTS);ui.focus=A_PICK+ui.selected;}
+ else if(id>=A_PLOT_ENABLE&&id<A_PLOT_ENABLE+BLOCKS){
+  ui.selected=id-A_PLOT_ENABLE;
+  BOOL enable=!plotShown(ui.selected);
+  *plotSwitch(ui.selected)=enable;
+  if(enable&&!plotGroupShown(ui.selected)){
+   cfg.enabled[ui.selected]=1;
+   if(ui.selected==BLOCK_FPS&&cfg.quality==QUALITY_OFF)cfg.quality=QUALITY_OS;
+   wsprintfW(ui.notice,L"Вместе с графиком включён блок %s.",groups[ui.selected]);
+  }
+ }else if(ui.selected>=BLOCK_GPU&&ui.selected<BLOCKS&&id>=A_PLOT_STYLE&&id<=A_PLOT_SCALE){
+  LoadPlot *plot=&cfg.plots[ui.selected-BLOCK_GPU];
+  if(id==A_PLOT_SCALE)plot->scale^=1;
+  else if(id<=A_PLOT_STYLE+PLOT_BARS)plot->style=id-A_PLOT_STYLE;
+  else if(id>=A_PLOT_TINT&&id<=A_PLOT_TINT+PLOT_CUSTOM){
+   if(id!=A_PLOT_TINT+PLOT_CUSTOM||colorDialog(&plot->color))plot->tint=id-A_PLOT_TINT;
+  }
+ }else if(id>=A_TOGGLE&&id<A_TOGGLE+4){
   int block=id-A_TOGGLE;ui.selected=block;
   if(block==BLOCK_FPS&&cfg.quality==QUALITY_OFF){cfg.quality=QUALITY_OS;cfg.enabled[block]=1;}
   else cfg.enabled[block]^=1;

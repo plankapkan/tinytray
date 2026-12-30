@@ -5,11 +5,12 @@ static const COLORREF quickInks[]={
  RGB(254,152,196),RGB(255,111,108),RGB(255,197,86),RGB(227,235,121)};
 #define ICON_STEP 40
 #define ICON_AREA_END 656
-static void colorDialog(COLORREF *target){
+static BOOL colorDialog(COLORREF *target){
  static COLORREF custom[16];
  CHOOSECOLORW choice={.lStructSize=sizeof choice,.hwndOwner=settings,.rgbResult=*target,
     .lpCustColors=custom,.Flags=CC_RGBINIT|CC_FULLOPEN};
- if(ChooseColorW(&choice))*target=choice.rgbResult;
+ if(!ChooseColorW(&choice))return FALSE;
+ *target=choice.rgbResult;return TRUE;
 }
 static void openIconSettings(int index){
  if(settings&&ui.modal){SetForegroundWindow(GetLastActivePopup(settings));return;}
