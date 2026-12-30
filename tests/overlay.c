@@ -7,6 +7,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <stdio.h>
+#include <evntrace.h>
 static HWND activeFixture;
 static int saveFailures,warnings;
 static LSTATUS WINAPI denyWrite(HKEY key,LPCWSTR path,LPCWSTR value,DWORD type,LPCVOID bytes,DWORD count){
@@ -19,9 +20,13 @@ static int WINAPI countWarning(HWND window,LPCWSTR message,LPCWSTR title,UINT fl
 #define MessageBoxW countWarning
 #define GetForegroundWindow() activeFixture
 #include "startup-stub.h"
+static ULONG WINAPI testProvider(TRACEHANDLE handle,LPCGUID guid,ULONG op,UCHAR level,ULONGLONG any,
+                                 ULONGLONG all,ULONG timeout,PENABLE_TRACE_PARAMETERS params);
+#define EnableTraceEx2 testProvider
 #define wWinMain ApplicationMain
 #include "../src/main.c"
 #undef wWinMain
+#undef EnableTraceEx2
 #undef MessageBoxW
 #undef RegSetKeyValueW
 #undef GetForegroundWindow
@@ -33,6 +38,60 @@ static void finishFixture(void){
  if(child.hProcess){WaitForSingleObject(child.hProcess,3000);CloseHandle(child.hProcess);CloseHandle(child.hThread);}
 }
 #define ASSERT_OK(c) do{if(!(c)){fprintf(stderr,"FAIL line %d: %s Win32 %lu\n",__LINE__,#c,GetLastError());finishFixture();exit(5);}}while(0)
+// Exercise the real frame selector with a private ETW substitute. The real
+// Direct3D window below supplies the PID and device, never another program.
+#define MOCK_SESSION ((TRACEHANDLE)0x7454)
+static int kernelStarts,kernelStops,pidFilters;
+static ULONG WINAPI testProvider(TRACEHANDLE handle,LPCGUID guid,ULONG op,UCHAR level,ULONGLONG any,
+                                 ULONGLONG all,ULONG timeout,PENABLE_TRACE_PARAMETERS params){
+ ASSERT_OK(handle==MOCK_SESSION);
+ if(op==EVENT_CONTROL_CODE_DISABLE_PROVIDER){
+  if(IsEqualGUID(guid,&dxg))kernelStops++;
+  return ERROR_SUCCESS;
+ }
+ ASSERT_OK(params&&params->FilterDescCount==1&&params->EnableFilterDesc);
+ EVENT_FILTER_DESCRIPTOR *filter=params->EnableFilterDesc;
+ if(IsEqualGUID(guid,&dxg)){
+  ASSERT_OK(filter->Type==EVENT_FILTER_TYPE_EVENT_ID&&filter->Size==6);
+  USHORT *spec=(USHORT*)(UINT_PTR)filter->Ptr;
+  ASSERT_OK(spec[0]==1&&spec[1]==1&&spec[2]==184&&any==0x08000000&&all==any);
+  kernelStarts++;
+ }else{
+  ASSERT_OK(filter->Type==EVENT_FILTER_TYPE_PID&&filter->Size==sizeof(DWORD));
+  ASSERT_OK(*(DWORD*)(UINT_PTR)filter->Ptr==child.dwProcessId);
+  pidFilters++;
+ }
+ return ERROR_SUCCESS;
+}
+static void testFallbackFlow(void){
+ ASSERT_OK(!session&&!kernelActive&&gameWindow==fixture&&activeFixture==fixture);
+ Config saved=cfg;Metrics before=data;
+ LONG (WINAPI *query)(KmtQuery*)=queryKmt;queryKmt=NULL;
+ cfg.quality=QUALITY_FINE;cfg.enabled[BLOCK_FPS]=1;cfg.show[O_FPS]=1;
+ QueryPerformanceFrequency(&ticks);session=MOCK_SESSION;
+ setTarget(child.dwProcessId);
+ frames();ASSERT_OK(!kernelStarts&&!data.fps&&pidFilters==3);
+ frames();ASSERT_OK(kernelStarts==1&&kernelActive&&!data.fps);
+ // Fill both slots adjacent to a timer boundary to avoid a wall-clock race.
+ LARGE_INTEGER now;QueryPerformanceCounter(&now);
+ LONGLONG second=now.QuadPart/ticks.QuadPart-2;
+ for(int i=0;i<2;i++){
+  Sample *s=&buckets[(second+i)&3];
+  s->pid=child.dwProcessId;s->second=second+i;s->kernel[0].count=75;
+ }
+ frames();frameStatus();
+ ASSERT_OK(data.fps==75&&frameSource==FPS_KERNEL&&kernelStarts==1);
+ ASSERT_OK((UINT_PTR)GetPropW(host,L"TinyTray.FPS")==75);
+ WCHAR label[96];ASSERT_OK(wcsstr(frameStatusText(QUALITY_FINE,label),L"DxgKrnl"));
+ for(int i=0;i<2;i++)buckets[(second+i)&3].swap[0].count=73;
+ frames();ASSERT_OK(data.fps==73&&frameSource==FPS_DXGI&&kernelActive);
+ frames();ASSERT_OK(data.fps==73&&!kernelActive&&kernelStops==1);
+ cfg.quality=QUALITY_OFF;frames();frameStatus();
+ ASSERT_OK(!target&&!providerPid&&!GetPropW(host,L"TinyTray.FPS"));
+ session=0;queryKmt=query;data=before;cfg=saved;
+ setTarget(child.dwProcessId);osFPS();frameStatus();
+ puts("Real Direct3D target: missing WDDM, filtered kernel fallback, DXGI recovery and shutdown OK");
+}
 static void pump(int ms){
  ULONGLONG until=GetTickCount64()+ms;
  do{
@@ -367,6 +426,7 @@ int wmain(int argc,WCHAR **argv){
  puts("Icons + hotkey, hotkey only: full sensors on demand, released on overlay close OK");
  press();state(TRUE);
  ASSERT_OK((DWORD)target==child.dwProcessId&&chooseTarget()==child.dwProcessId);
+ testFallbackFlow();
  printf("Windowed Direct3D, HUD %d x %d. Input-transparent, no activation\n",hud.pixels.w,hud.pixels.h);
  POINT point;RECT area;GetWindowRect(hud.hwnd,&area);
  point=(POINT){area.left+8,area.top+8};

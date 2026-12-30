@@ -12,6 +12,7 @@
 #define UPDATE_PANEL (WM_APP+11)
 #define TRAY_EVENT (WM_APP+12)
 #define OPEN_TRAY_MENU (WM_APP+14)
+#define RESUME_OVERLAY (WM_APP+15)
 #define TIMER_SENSORS 1
 #define TIMER_ATTACH 3
 #define TIMER_LOGIN 5
@@ -121,6 +122,21 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
 static POINT trayPoint(Slot area,int w,int h){
  return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
 }
+// Publish diagnostics like the existing temperature status. No logfile,
+// network, or game access is needed to verify the currently displayed FPS.
+static void frameStatus(void){
+ if(!host)return;
+ static DWORD last[8];
+ DWORD values[]={data.fps,frameSource,(DWORD)target,(DWORD)wddmStatus,session!=0,
+                 traceError?traceError:providerError,kernelActive,kernelError};
+ static const WCHAR *names[]={L"TinyTray.FPS",L"TinyTray.FPS.Source",L"TinyTray.FPS.PID",
+  L"TinyTray.FPS.WDDM",L"TinyTray.FPS.ETW",L"TinyTray.FPS.Error",L"TinyTray.FPS.Kernel",L"TinyTray.FPS.KernelError"};
+ for(int i=0;i<COUNT(values);i++)if(last[i]!=values[i]){
+  if(values[i])SetPropW(host,names[i],(HANDLE)(ULONG_PTR)values[i]);
+  else RemovePropW(host,names[i]);
+  last[i]=values[i];
+ }
+}
 static void refresh(void){
  if(host&&panelRequested!=wantPanel())attach();
  if(settings)syncPreviewBounds();
@@ -132,6 +148,7 @@ static void refresh(void){
  if(trackFrames!=framesWanted()||hardwareBefore!=(sensorMask!=0)||(!settings&&!trackFrames&&session))syncTimers();
  updateTrayIcons();
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
+ frameStatus();
  if(!panel)return;
  RECT r;
  if((!cfg.tray.panel&&!traySample)||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
@@ -324,6 +341,13 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  switch(msg){
  case OPEN_SETTINGS:openSettings();return 0;
  case OPEN_TRAY_MENU:showMenu();return 0;
+ case RESUME_OVERLAY:{
+  // Only resume the same foreground game after an explicit local upgrade.
+  HWND active=GetForegroundWindow();DWORD pid=0;
+  if(h==host&&cfg.game.enabled&&!gameWindow&&!settings&&(HWND)l==active&&
+     GetWindowThreadProcessId(active,&pid)&&pid==(DWORD)w)toggleGame(active);
+  return 0;
+ }
  case WM_HOTKEY:
   if(h==host&&hud.keyId&&w==(WPARAM)hud.keyId&&HIWORD(l)==hud.key&&(LOWORD(l)&~MOD_NOREPEAT)==hud.mods)
    shortcutPressed();
@@ -369,7 +393,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
 #include "tray.h"
 // Explicit local restart for in-place upgrades. Do not retire a different
 // installation, a process with a settings window, or a changing window owner.
-static BOOL restartPrevious(HWND old){
+static BOOL closePrevious(HWND old,PCWSTR installed){
  DWORD pid=0,check=0;
  if(FindWindowW(UI_CLASS,NULL)||!GetWindowThreadProcessId(old,&pid))return FALSE;
  HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,pid);
@@ -377,7 +401,8 @@ static BOOL restartPrevious(HWND old){
  WCHAR local[1024],remote[1024];DWORD capacity=COUNT(remote);
  DWORD n=GetModuleFileNameW(NULL,local,COUNT(local));
  BOOL match=n&&n<COUNT(local)-32&&QueryFullProcessImageNameW(process,0,remote,&capacity);
- if(match&&lstrcmpiW(local,remote)){
+ if(match&&installed)match=samePath(remote,installed);
+ else if(match&&lstrcmpiW(local,remote)){
   WCHAR *part=wcsrchr(local,L'\\');
   if(part)lstrcpyW(part+1,L"TinyTray.previous.exe");
   match=part&&!lstrcmpiW(local,remote);
@@ -392,7 +417,7 @@ static HRESULT setupAndStart(HWND old){
  if(!elevated())return E_ACCESSDENIED;
  HRESULT hr=startupTask(STARTUP_ENABLE);
  if(hr!=S_OK)return hr;
- if(old&&(FindWindowW(OVERLAY_CLASS,NULL)||!restartPrevious(old)))return HRESULT_FROM_WIN32(ERROR_BUSY);
+ if(old&&(FindWindowW(OVERLAY_CLASS,NULL)||!closePrevious(old,NULL)))return HRESULT_FROM_WIN32(ERROR_BUSY);
  return startupTask(STARTUP_RUN);
 }
 static HWND waitForOwner(void){
@@ -403,6 +428,54 @@ static HWND waitForOwner(void){
  }
  return NULL;
 }
+// Explicit, elevated update of an existing installation. No paths, process IDs
+// or task actions come from the command line. The user's profile is untouched.
+static HRESULT updateStartup(HWND old){
+ StartupPaths p;
+ if(!elevated()||!startupPaths(&p)||!safeStartupCopy(&p))return E_ACCESSDENIED;
+ Scheduler s={0};IRegisteredTask *task=NULL;
+ HRESULT hr=openScheduler(&s,&p);
+ if(SUCCEEDED(hr))hr=readStartupTask(&s,&p,&task);
+ if(hr==S_FALSE)hr=HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+ HWND active=GetForegroundWindow(),overlay=FindWindowW(OVERLAY_CLASS,NULL);
+ DWORD oldPid=0,hudPid=0,game=0;
+ if(SUCCEEDED(hr)&&old){
+  if(overlay&&IsWindowVisible(overlay)&&GetWindowThreadProcessId(old,&oldPid)&&
+     GetWindowThreadProcessId(overlay,&hudPid)&&oldPid==hudPid)
+   GetWindowThreadProcessId(active,&game);
+  if(!closePrevious(old,p.exe))hr=HRESULT_FROM_WIN32(ERROR_BUSY);
+ }
+ if(SUCCEEDED(hr)){
+  // IgnoreNew can still reject a demand start for a brief time after exit.
+  TASK_STATE state=TASK_STATE_UNKNOWN;
+  for(int i=0;i<100;i++){
+   hr=IRegisteredTask_get_State(task,&state);
+   if(FAILED(hr)||state==TASK_STATE_READY)break;
+   Sleep(50);
+  }
+  if(SUCCEEDED(hr)&&state!=TASK_STATE_READY)hr=HRESULT_FROM_WIN32(ERROR_BUSY);
+ }
+ if(SUCCEEDED(hr)){
+  StartupChange change={0};
+  hr=installStartupCopy(&p,&change);
+  if(SUCCEEDED(hr)&&(!safeStartupCopy(&p)||!sameBuild(&p)))hr=E_FAIL;
+  VARIANT none={0};IRunningTask *running=NULL;
+  if(SUCCEEDED(hr))hr=IRegisteredTask_Run(task,none,&running);
+  if(running)IRunningTask_Release(running);
+  finishStartupCopy(&p,&change,SUCCEEDED(hr));
+  if(FAILED(hr)&&old&&safeStartupCopy(&p)){
+   running=NULL;IRegisteredTask_Run(task,none,&running);
+   if(running)IRunningTask_Release(running);
+  }
+  if(SUCCEEDED(hr)){
+   HWND fresh=waitForOwner();
+   if(!fresh)hr=HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+   else if(game&&GetForegroundWindow()==active)PostMessageW(fresh,RESUME_OVERLAY,game,(LPARAM)active);
+  }
+ }
+ if(task)IRegisteredTask_Release(task);
+ closeScheduler(&s);return hr;
+}
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  instance=inst;
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -410,6 +483,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  BOOL sensors=!lstrcmpiW(args,L"/sensor")||!lstrcmpiW(args,L"/sensor-settings");
  BOOL open=!lstrcmpiW(args,L"/settings")||!lstrcmpiW(args,L"/fps-settings")||!lstrcmpiW(args,L"/sensor-settings");
  HWND old=FindWindowW(HOST_CLASS,NULL);
+ if(!lstrcmpW(args,L"/startup-update"))return (int)updateStartup(old);
  if(!lstrcmpW(args,L"/startup-install"))return (int)setupAndStart(old);
  if(!wcsncmp(args,L"/startup-",9))return (int)startupWorker(args);
  BOOL login=!lstrcmpW(args,STARTUP_ARGS);
@@ -425,7 +499,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
   if(old&&!open)return 0;
  }
  if(old&&!lstrcmpiW(args,L"/restart")){
-  if(!restartPrevious(old))return 2;
+  if(!closePrevious(old,NULL))return 2;
   old=FindWindowW(HOST_CLASS,NULL);
  }
  if(old && !capture && !sensors){PostMessageW(old,OPEN_SETTINGS,0,0);return 0;}

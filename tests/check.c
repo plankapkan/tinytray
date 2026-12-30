@@ -51,6 +51,7 @@ static void bmp(Surface *s,const WCHAR *name){
 #include "validate.h"
 #include "icons.h"
 #include "startup.h"
+#include "frames.h"
 int wmain(int argc,WCHAR **argv){
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
@@ -83,6 +84,6 @@ int wmain(int argc,WCHAR **argv){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;testIcons();testStartupDefinition();testStartupUi();validate();
+ data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();validate();
  closeSensors();testLoginReadiness();DestroyIcon(icon);return 0;
 }

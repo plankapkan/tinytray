@@ -153,6 +153,23 @@ static void startupRow(int x,int y,int w){
   L"Для доступа к датчику Ryzen и ETW TinyTray будет запускаться с правами администратора. Защищённая копия хранится в Program Files.";
  hint(x,y+42,w,58,help);
 }
+static PCWSTR frameStatusText(int mode,WCHAR *value){
+ if(!mode)return L"Отключено";
+ if(mode==QUALITY_FINE&&!session){
+  if(frameMode(&ui.before)!=QUALITY_FINE)return L"ETW после сохранения";
+  if(traceError==ERROR_ACCESS_DENIED)return L"ETW · нужны права администратора";
+  if(traceError){wsprintfW(value,L"ETW · ошибка %lu",traceError);return value;}
+ }
+ if(!target)return L"Ожидание игры";
+ if(data.fps>0){
+  const WCHAR *names[]={L"FPS",L"WDDM",L"DXGI",L"Reflex",L"DxgKrnl",L"Direct3D 9"};
+  wsprintfW(value,L"%s  ·  %d FPS",names[frameSource],data.fps);return value;
+ }
+ if(emptySamples<3)return L"Идёт первый замер…";
+ if(mode==QUALITY_OS)return L"Нет кадров · попробуйте ETW";
+ if(kernelActive&&emptySamples<6)return L"Проверка резервного источника…";
+ return L"Нет данных о кадрах";
+}
 static void pageInput(void){
  int modeFPS=frameMode(&cfg);
  unsigned sources=wantedSensors(&cfg);
@@ -163,7 +180,7 @@ static void pageInput(void){
  const WCHAR *detail[]={
   L"Сбор кадров отключён. Остаются только выбранные датчики компьютера.",
   L"Средний FPS и график без прав администратора. Общий счётчик Windows не разделяет кадры игры и генерацию.",
-  L"События DXGI и Reflex для точных интервалов и оценки FG. После сохранения Windows может запросить права администратора."};
+  L"Покадровый замер и оценка генерации кадров. Если игра не передаёт события DXGI, TinyTray проверит события графической системы Windows."};
  hint(x,y+87,w,75,detail[modeFPS]);
  section(x,y+170,w,L"Отслеживаемое приложение");
  const WCHAR *mode[]={L"Авто",L"Активное",L"Выбрать…"};
@@ -187,11 +204,13 @@ static void pageInput(void){
  const WCHAR *names[]={L"FPS",L"Загрузка CPU",L"Температура CPU",L"Видеокарта",L"Оперативная память"};
  BOOL cpuTemp=(sources&S_TEMP)!=0;
  BOOL missingETW=modeFPS==QUALITY_FINE&&!session&&frameMode(&ui.before)==QUALITY_FINE&&traceError!=0;
+ BOOL noFrames=modeFPS&&target&&!data.fps&&emptySamples>=6;
+ WCHAR fpsText[96];
  BOOL gpu=(sources&S_GPU_ALL)!=0,hasGpu=data.gpu>=0||data.gpuTemp>=0||data.vram>=0;
  WCHAR temperature[180]={0};
  if(cpuTemp&&data.cpuTemp>=0)wsprintfW(temperature,L"%s  ·  %d °C",tempSource[0]?tempSource:L"Данные доступны",data.cpuTemp);
  const WCHAR *states[]={
-  !modeFPS?L"Отключено":modeFPS==QUALITY_FINE?(session?L"ETW + Windows":missingETW?L"Windows · ETW недоступен":L"ETW после сохранения"):L"Windows · WDDM",
+  frameStatusText(modeFPS,fpsText),
   !(sources&(S_CPU|S_CORES))?L"Отключено":utility?L"Windows · PDH":L"Windows",
   !cpuTemp?L"Отключено":data.cpuTemp>=0?temperature:sensor.state==RYZEN_NEEDS_ADMIN?L"Нужны права администратора":sensor.state==RYZEN_UNAVAILABLE?L"Датчик недоступен":L"Нет данных",
   !gpu?L"Отключено":hasGpu?L"NVIDIA":L"Нет данных",(sources&S_RAM)?L"Windows":L"Отключено"};
@@ -200,7 +219,7 @@ static void pageInput(void){
   lineText(U_TEXT,x,top,171,UI_FG,names[j]);
   if(j==2&&cpuTemp&&data.cpuTemp<0&&sensor.state==RYZEN_NEEDS_ADMIN)
    button(A_SENSOR,x+w-234,top-1,234,26,L"Разрешить на этот запуск…",FALSE);
-  else txt(U_SMALL,x+169,top,w-169,24,(j==0&&missingETW)||(j==2&&cpuTemp&&data.cpuTemp<0)||(j==3&&gpu&&!hasGpu)?UI_WARN:UI_SUB,states[j],DT_RIGHT);
+  else txt(U_SMALL,x+169,top,w-169,24,(j==0&&(missingETW||noFrames))||(j==2&&cpuTemp&&data.cpuTemp<0)||(j==3&&gpu&&!hasGpu)?UI_WARN:UI_SUB,states[j],DT_RIGHT);
   if(j<4)rule(x,top+26,w);
  }
  rule(x,y+298,w);

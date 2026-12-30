@@ -134,6 +134,12 @@ static BOOL prepareGame(const Metrics *m,Surface *s,int width,int height){
  // Rendering runs entirely on the UI thread. The tray retains its own layout.
  int side=cfg.side,lines=cfg.lines,size=cfg.fontSize,alpha=cfg.opacity;
  cfg.side=0;cfg.lines=cfg.game.rows;cfg.fontSize=cfg.game.fontSize;cfg.opacity=cfg.game.opacity;
+ // Keep the requested FPS label visible while the first sample arrives.
+ // Never put this placeholder into measurements, charts or the taskbar.
+ Metrics pending;
+ if(m==&data&&!m->fps&&cfg.quality&&cfg.enabled[BLOCK_FPS]&&cfg.show[O_FPS]){
+  pending=*m;pending.fps=target&&emptySamples<3?-1:-2;m=&pending;
+ }
  BOOL ok=prepare(m,s,(Slot){0,width,height});
  cfg.side=side;cfg.lines=lines;cfg.fontSize=size;cfg.opacity=alpha;
  return ok;
@@ -150,7 +156,11 @@ static void updateGame(HWND active,BOOL redraw){
  if(framesWanted()&&cfg.selection!=GAME_PIN){
   syncDisplay(gameWindow);
   // A different foreground program may have become the frame source while away.
-  if((DWORD)target!=pid){setTarget(pid);if(target)osFPS();}
+  if((DWORD)target!=pid){
+   setTarget(pid);
+   if(session)traceProcess(pid);
+   osFPS();
+  }
  }
  r=gameArea(r);
  int w=r.right-r.left,h=r.bottom-r.top;

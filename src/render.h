@@ -194,7 +194,12 @@ static void block(Paint *p,int id){
  int spacing=gap(p),base=p->x;
  WCHAR s[80];
  if(id==BLOCK_FPS){
-  if(!m->fps)return;
+  if(m->fps<=0){
+   if(m->fps<0&&on[O_FPS]){
+    label(p,FPS_COLOR,L"FPS");word(p,F_VALUE,SECONDARY,m->fps==-1?L"…":L"—");
+   }
+   return;
+  }
   if(on[O_FG]&&m->generated){
    label(p,GENERATION,m->tech);wsprintfW(s,L"%d",m->generated);word(p,F_VALUE,VALUE,s);
   }

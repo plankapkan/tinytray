@@ -31,10 +31,12 @@ static BOOL openDisplayFor(HMONITOR screen){
 static BOOL openDisplay(void){
  return openDisplayFor(MonitorFromPoint((POINT){0,0},MONITOR_DEFAULTTOPRIMARY));
 }
+static LONG wddmStatus;
 static BOOL presentCount(HANDLE process,DWORD *value){
- if(!queryKmt||!displayMonitor||!process)return FALSE;
+ if(!queryKmt||!displayMonitor||!process){wddmStatus=(LONG)0xc00000bb;return FALSE;}
  KmtQuery q={.type=8,.luid=displayLuid,.process=process,.sourceId=displaySource};
- if(queryKmt(&q)<0)return FALSE;
+ wddmStatus=queryKmt(&q);
+ if(wddmStatus<0)return FALSE;
  *value=q.result.source.frame;return TRUE;
 }
 static HANDLE targetProcess;
@@ -42,6 +44,8 @@ static WCHAR targetName[MAX_PATH];
 static DWORD prevFrames;
 static LONGLONG prevTime;
 static volatile LONG target;
+enum { FPS_NONE,FPS_WDDM,FPS_DXGI,FPS_REFLEX,FPS_KERNEL,FPS_D3D9 };
+static int frameSource,emptySamples;
 static BOOL stripFrames(const Config *c){
  return c->quality&&c->enabled[BLOCK_FPS]&&
   (c->show[O_FPS]||c->show[O_FG]||c->show[O_EXTREMA]||c->show[O_HISTORY]);
@@ -104,6 +108,10 @@ static DWORD chooseTarget(void){
  if(targetProcess){
   DWORD code=0;
   if(!GetExitCodeProcess(targetProcess,&code)||code!=STILL_ACTIVE)current=0;
+ }else if(current){
+  // If the process cannot be queried, only retain a validated overlay window.
+  DWORD owner=0;
+  if(!gameWindow||!GetWindowThreadProcessId(gameWindow,&owner)||owner!=current)current=0;
  }
  if(cfg.selection==GAME_PIN){
   static HWND pinned;
@@ -134,16 +142,20 @@ static DWORD chooseTarget(void){
     !lstrcmpW(cls,L"Notepad")||!lstrcmpW(cls,L"WindowsTerminal"))return current;
  syncDisplay(active);return pid;
 }
+// ETW filters by the window's PID. Its availability must not depend on
+// opening a handle with the stronger rights required by WDDM.
 static void setTarget(DWORD pid){
  InterlockedExchange(&target,0);
  if(targetProcess)CloseHandle(targetProcess);
  targetProcess=NULL;targetName[0]=0;
  if(pid){
   targetProcess=OpenProcess(PROCESS_QUERY_INFORMATION,FALSE,pid);
-  if(targetProcess)processName(targetProcess,targetName);
+  if(!targetProcess)targetProcess=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
+  if(!targetProcess||!processName(targetProcess,targetName))wsprintfW(targetName,L"PID %lu",pid);
  }
  data.fps=data.low=data.high=data.generated=data.count=0;prevTime=0;
- if(targetProcess)InterlockedExchange(&target,pid);
+ frameSource=FPS_NONE;emptySamples=0;wddmStatus=0;
+ InterlockedExchange(&target,pid);
 }
 static int osFPS(void){
  DWORD n;LARGE_INTEGER now,freq;
