@@ -17,7 +17,7 @@ static BOOL readHistory(void){
   DWORD stride=(n-sizeof(int))/HISTORY_COUNT;
   DWORD size=stride>=sizeof(FILETIME)?stride-sizeof(FILETIME):0;
   ok=h.count>=0&&h.count<=HISTORY_COUNT&&
-     (size==sizeof(Config)||size==V12_SIZE||size==V11_SIZE||size==V10_SIZE||
+     (size==sizeof(Config)||size==V13_SIZE||size==V12_SIZE||size==V11_SIZE||size==V10_SIZE||
       size==V9_SIZE||size==V8_SIZE||size==V7_SIZE);
   for(int i=0;ok&&i<h.count;i++){
    const BYTE *entry=raw+sizeof(int)+i*stride;
@@ -60,13 +60,14 @@ static Config styleConfig(int index){
  Config c=preset(index);
  const Config *base=&cfg;
  // Styles do not change the shortcut, monitor placement or data source.
- c.game=base->game;c.tray=base->tray;c.alerts=base->alerts;
+ c.game=base->game;c.tray=base->tray;c.alerts=base->alerts;c.fans=base->fans;
  c.side=base->side;c.dx=base->dx;c.dy=base->dy;c.lines=base->lines;c.limit=base->limit;
  c.period=base->period;c.quality=base->quality;c.selection=base->selection;
  lstrcpynW(c.application,base->application,COUNT(c.application));
  return c;
 }
 static void changeProfile(Config c){
+ ui.fanArm=0;ui.testingFan=FALSE;
  cfg=c;if(c.limit)ui.manualWidth=c.limit;ui.selected=cfg.order[0];
  ui.fontScope=lstrcmpiW(cfg.face,cfg.titleFace)?2:0;selectCurrentFace();
 }

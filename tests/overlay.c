@@ -24,7 +24,9 @@ static ULONG WINAPI testProvider(TRACEHANDLE handle,LPCGUID guid,ULONG op,UCHAR 
                                  ULONGLONG all,ULONG timeout,PENABLE_TRACE_PARAMETERS params);
 #define EnableTraceEx2 testProvider
 #define wWinMain ApplicationMain
+#define TINYTRAY_FAN_TEST
 #include "../src/main.c"
+#include "fan-stubs.h"
 #undef wWinMain
 #undef EnableTraceEx2
 #undef MessageBoxW
@@ -335,6 +337,7 @@ static void testTray(void){
  ASSERT_OK(!ui.trying&&cfg.quality==draft.quality&&!cfg.tray.panel&&cfg.tray.enabled);
  cfg=draft;
  trayClick(MENU_ALERTS);UpdateWindow(settings);ASSERT_OK(ui.page==PG_ALERTS&&which(A_AL_TEST).id);
+ trayClick(MENU_FANS);UpdateWindow(settings);ASSERT_OK(ui.page==PG_FANS&&which(A_FAN_TEST).id);
  trayClick(MENU_GAME);UpdateWindow(settings);ASSERT_OK(ui.page==PG_GAME);
  clickControl(A_TAB+PG_PLACE);
  ASSERT_OK(saveFailures==writes&&!memcmp(&cfg,&draft,sizeof cfg));
@@ -363,13 +366,49 @@ static void nativePlotFlow(void){
  cfg=draft;clickControl(A_TAB+PG_PLACE);
  puts("Native graph cards, switches, drags, live sampling, 1:1 in-game preview and independent stop OK");
 }
+static void nativeFanFlow(void){
+ Config draft=cfg;
+ clickControl(A_TAB+PG_FANS);pump(80);UpdateWindow(settings);
+ ASSERT_OK(ui.page==PG_FANS&&fanPageVisible()&&ui.fanChannel==FAN_CPU&&!(fanRunning|ui.fanArm));
+ clickControl(A_FAN_STRIP+FAN_CPU);clickControl(A_FAN_STRIP+FAN_GPU);
+ ASSERT_OK((cfg.fans.strip&(FAN_BIT(FAN_CPU)|FAN_BIT(FAN_GPU)))==(FAN_BIT(FAN_CPU)|FAN_BIT(FAN_GPU)));
+ clickControl(A_FAN_SELECT+FAN_PUMP);
+ ASSERT_OK(!which(A_FAN_ARM).id&&!which(A_FAN_POINT).id&&!which(A_FAN_DEFAULT).id);
+ clickControl(A_FAN_STRIP+FAN_PUMP);clickControl(A_FAN_SELECT+FAN_SYS);
+ ASSERT_OK(ui.fanChannel==FAN_SYS&&ui.fanSource==FS_CPU_TEMP);
+ clickControl(A_FAN_USE+FS_GPU_LOAD);clickControl(A_FAN_MIX+FC_MIN);
+ ASSERT_OK(ui.fanSource==FS_GPU_LOAD&&cfg.fans.rule[FAN_SYS].combine==FC_MIN);
+ clickControl(A_FAN_INPUT+FS_CPU_TEMP);
+ int id=A_FAN_POINT+3;Hit pt=which(id);ASSERT_OK(pt.id==id);
+ LPARAM start=MAKELPARAM(sc(pt.x+pt.w/2),sc(pt.y+pt.h/2));
+ LPARAM stop=MAKELPARAM(sc(inputX(74)),sc(outputY(62)));
+ SendMessageW(settings,WM_LBUTTONDOWN,MK_LBUTTON,start);
+ ASSERT_OK(GetCapture()==settings&&ui.drag.id==id);
+ SendMessageW(settings,WM_MOUSEMOVE,MK_LBUTTON,stop);
+ SendMessageW(settings,WM_LBUTTONUP,0,stop);UpdateWindow(settings);
+ FanPoint *p=&cfg.fans.rule[FAN_SYS].knots[FS_CPU_TEMP][3];
+ ASSERT_OK(GetCapture()!=settings&&p->x==74&&abs(p->y-62)<=1);
+ int y=p->y;
+ MSG key={.hwnd=settings,.message=WM_KEYDOWN,.wParam=VK_UP};
+ ASSERT_OK(uiKey(&key)&&p->y==y+1);
+ dragToEnd(A_FAN_TEST_VALUE);
+ ASSERT_OK(ui.testingFan&&ui.fanTestValue==100&&!fanRunning&&!ui.fanArm&&!fanStub.writes);
+ clickControl(A_FAN_TEST);dragToEnd(A_FAN_FALL);
+ ASSERT_OK(!ui.testingFan&&cfg.fans.rule[FAN_SYS].fall==60);
+ clickControl(A_FAN_COPY);clickControl(A_FAN_SELECT+FAN_GPU);clickControl(A_FAN_PASTE);
+ ASSERT_OK(cfg.fans.rule[FAN_GPU].floor==30&&cfg.fans.rule[FAN_GPU].fall==60&&valid(&cfg));
+ clickControl(A_FAN_DEFAULT);ASSERT_OK(cfg.fans.rule[FAN_GPU].fall==6);
+ cfg=draft;clickControl(A_TAB+PG_PLACE);pump(40);
+ ASSERT_OK(!fanPageVisible()&&!fanRunning&&!fanStub.writes&&!fanStub.pump);
+ puts("Native cooling: tray, RPM toggles, pump lock, source, drag, keyboard, test slider and copy/reset OK");
+}
 #include "native-alerts.h"
 static void settingsFlow(void){
  Config initial=cfg;
  int writes=saveFailures;
  uiRegister();openSettings();pump(40);
  ASSERT_OK(settings&&IsWindowVisible(settings)&&ui.page==PG_PLACE&&which(A_AUTO).id);
- testTray();nativePlotFlow();nativeAlertEditor();
+ testTray();nativePlotFlow();nativeFanFlow();nativeAlertEditor();
  clickControl(A_NATIVE);ASSERT_OK(traySample);
  SendMessageW(settings,WM_TIMER,TIMER_TRAY_SAMPLE,0);UpdateWindow(settings);
  ASSERT_OK(!traySample&&ui.page==PG_PLACE);
@@ -408,6 +447,7 @@ static void settingsFlow(void){
  puts("Native settings: auto width, real clicks/drags, all 6 full-size positions, focus, profiles, cancel and cleanup OK");
 }
 int wmain(int argc,WCHAR **argv){
+ if(argc==3&&!lstrcmpW(argv[1],L"/fan-watch"))return fanWatchMain(argv[2]);
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  WCHAR desktopName[72];wsprintfW(desktopName,L"TinyTrayTest_%u",GetCurrentProcessId());
  HDESK original=GetThreadDesktop(GetCurrentThreadId());

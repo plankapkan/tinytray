@@ -7,7 +7,7 @@ static BOOL thermalTried;
 // presets can release a query/driver entirely, without restarting the app.
 enum {
  S_CPU=1, S_CORES=2, S_CLOCK=4, S_FASTEST=8, S_TEMP=16,
- S_GPU=32, S_GPU_TEMP=64, S_VRAM=128, S_RAM=256,
+ S_GPU=32, S_GPU_TEMP=64, S_VRAM=128, S_RAM=256, S_BOARD_RPM=512, S_GPU_RPM=1024,
  S_CPU_ALL=S_CPU|S_CORES|S_CLOCK|S_FASTEST|S_TEMP,
  S_GPU_ALL=S_GPU|S_GPU_TEMP|S_VRAM
 };
@@ -32,6 +32,7 @@ static unsigned stripSensors(const Config *c){
  const int *on=c->show;
  unsigned bits=0;
  if(c->enabled[BLOCK_CPU]){
+  if(c->fans.strip&FAN_BOARD_BITS)bits|=S_BOARD_RPM;
   if(on[O_CPU]||on[O_PEAK])bits|=S_CPU;
   if(on[O_CORES]||on[O_PEAK])bits|=S_CORES;
   if(on[O_FREQ]||on[O_FREQMAX])bits|=S_CLOCK;
@@ -39,6 +40,7 @@ static unsigned stripSensors(const Config *c){
   if(on[O_CPUTEMP])bits|=S_TEMP;
  }
  if(c->enabled[BLOCK_GPU]){
+  if(c->fans.strip&FAN_GPU_BITS)bits|=S_GPU_RPM;
   if(on[O_GPU]||c->plots[PLOT_GPU].enabled)bits|=S_GPU;
   if(on[O_GPUTEMP])bits|=S_GPU_TEMP;
   if(on[O_USEDVRAM]||on[O_TOTALVRAM])bits|=S_VRAM;
@@ -53,14 +55,23 @@ static unsigned wantedSensors(const Config *c){
   unsigned extra=stripSensors(c);
   if(c->alerts.onlyBlocks){
    unsigned groups=alertGroups(activeAlertBits());
-   if(!(groups&(1u<<BLOCK_CPU)))extra&=~S_CPU_ALL;
-   if(!(groups&(1u<<BLOCK_GPU)))extra&=~S_GPU_ALL;
+   if(!(groups&(1u<<BLOCK_CPU)))extra&=~(S_CPU_ALL|S_BOARD_RPM);
+   if(!(groups&(1u<<BLOCK_GPU)))extra&=~(S_GPU_ALL|S_GPU_RPM);
    if(!(groups&(1u<<BLOCK_RAM)))extra&=~S_RAM;
   }
   bits|=extra;
  }
  // The number picker shows live values even for metrics hidden in the strip.
  if(iconPickerVisible())bits|=S_CPU|S_CORES|S_CLOCK|S_TEMP|S_GPU_ALL|S_RAM;
+ if(fanPageVisible())bits|=S_CPU|S_TEMP|S_GPU|S_GPU_TEMP|S_BOARD_RPM|S_GPU_RPM;
+ else if(fanRunning){
+  if(fanRunning&FAN_BOARD_BITS)bits|=S_BOARD_RPM;
+  if(fanRunning&FAN_GPU_BITS)bits|=S_GPU_RPM;
+  if(fanSensorInputs&FAN_BIT(FS_CPU_TEMP))bits|=S_TEMP;
+  if(fanSensorInputs&FAN_BIT(FS_GPU_TEMP))bits|=S_GPU_TEMP;
+  if(fanSensorInputs&FAN_BIT(FS_CPU_LOAD))bits|=S_CPU;
+  if(fanSensorInputs&FAN_BIT(FS_GPU_LOAD))bits|=S_GPU;
+ }
  return bits;
 }
 // Reuse the hardware poll. A repaint or a drag must never add a sample.
@@ -127,7 +138,7 @@ static void openCounters(unsigned mask){
  if(!(mask&S_CPU_ALL)||PdhOpenQueryW(NULL,0,&query))return;
  if(mask&S_CLOCK)PdhAddEnglishCounterW(query,L"\\Processor Information(_Total)\\% Processor Performance",0,&perf);
  if(mask&S_CPU)PdhAddEnglishCounterW(query,L"\\Processor Information(_Total)\\% Processor Utility",0,&utility);
- if((mask&S_TEMP)&&!(sensor.device&&sensor.mutex))addThermal();
+ if((mask&S_TEMP)&&!(sensor.io.device&&sensor.io.mutex))addThermal();
  if(!(mask&(S_CORES|S_FASTEST)))return;
  coreCount=(int)min(64u,GetActiveProcessorCount(0));
  for(int i=0;i<coreCount;i++){
@@ -147,6 +158,12 @@ static void configureSensors(unsigned mask){
  if(!changed)return;
  if((mask&S_GPU_ALL)&&!(sensorMask&S_GPU_ALL))initNv();
  if(!(mask&S_GPU_ALL)&&(sensorMask&S_GPU_ALL))closeNv();
+ if(changed&S_BOARD_RPM){
+  if(mask&S_BOARD_RPM)openBoard();else closeBoard();
+ }
+ if(changed&S_GPU_RPM){
+  if(mask&S_GPU_RPM)openGpuFans();else closeGpuFans();
+ }
  if(changed&S_TEMP){
   if(mask&S_TEMP)initRyzen();
   else{releaseRyzen();tempSource[0]=0;}
@@ -180,6 +197,25 @@ static int readCPUTemperature(void){
 }
 static ULONGLONG ft(FILETIME t){return ((ULONGLONG)t.dwHighDateTime<<32)|t.dwLowDateTime;}
 static int gib10(ULONGLONG bytes){return (int)((bytes*10+(1ull<<29))>>30);}
+static U64 lastFanSample,lastCpuPoll;
+static unsigned sampledFans(void){
+ return fanPageVisible()?(FAN_BOARD_BITS|FAN_GPU_BITS):fanRunning|cfg.fans.strip;
+}
+static void sampleFans(void){
+ for(int i=0;i<FAN_COUNT;i++)data.duty[i]=data.rpm[i]=-1;
+ if(!(sensorMask&(S_BOARD_RPM|S_GPU_RPM))){lastFanSample=0;return;}
+ unsigned channels=sampledFans();
+ if((sensorMask&S_BOARD_RPM)&&board.state==BOARD_READY&&pawnLock(&board.io,8)){
+  for(int i=0;i<FAN_GPU;i++)if(channels&FAN_BIT(i)){
+   data.rpm[i]=boardRpm(i);
+   if(fanPageVisible()||(fanRunning&FAN_BIT(i)))data.duty[i]=boardOutput(i);
+  }
+  ReleaseMutex(board.io.mutex);
+ }
+ if(sensorMask&S_GPU_RPM)for(int i=FAN_GPU;i<FAN_COUNT;i++)if(channels&FAN_BIT(i))
+  gpuFanSample(i-FAN_GPU,&data.rpm[i],&data.duty[i]);
+ lastFanSample=GetTickCount64();
+}
 static void sample(void){
  configureSensors(wantedSensors(&cfg));
  int load=-1;cpuSampleValid=peakSampleValid=FALSE;
@@ -215,7 +251,7 @@ static void sample(void){
    if(speed>data.fastest)data.fastest=speed;
   }
  }
- data.cpuTemp=readCPUTemperature();
+ lastCpuPoll=GetTickCount64();data.cpuTemp=readCPUTemperature();
  MEMORYSTATUSEX ms={sizeof(ms)};
  if((sensorMask&S_RAM)&&GlobalMemoryStatusEx(&ms)){
   data.ram=gib10(ms.ullTotalPhys-ms.ullAvailPhys);
@@ -230,7 +266,7 @@ static void sample(void){
   data.vram=gib10((ULONGLONG)(m[2]-m[5])*1024);
   data.vramTotal=gib10((ULONGLONG)m[1]*1024);
  }
- updateLoads(TRUE);
+ sampleFans();updateLoads(TRUE);
 }
 static void refreshSensors(void){
  if(sensorMask!=wantedSensors(&cfg))sample();

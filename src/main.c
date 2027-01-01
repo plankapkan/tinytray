@@ -127,6 +127,7 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  return TRUE;
 }
 #include "tray-icons.h"
+#include "fan-control.h"
 #include "limits.h"
 #include "overlay.h"
 static POINT trayPoint(Slot area,int w,int h){
@@ -148,6 +149,10 @@ static void frameStatus(void){
   else RemovePropW(host,names[i]);
   last[i]=values[i];
  }
+}
+static int readPeriod(void){
+ int period=periods[cfg.period];
+ return fanRunning||fanPageVisible()?min(1000,period):period;
 }
 static void refresh(void){
  if(syncLimitRules()&&cfg.alerts.enabled)sampleLimits(TRUE,TRUE,GetTickCount64());
@@ -179,7 +184,7 @@ static void syncTimers(void){
   if(!settings&&committed.quality==QUALITY_FINE&&!session)startTrace();
  }
  BOOL hardware=wantedSensors(&cfg)!=0;
- timerStep=trackFrames?(hardware?min(periods[cfg.period],1000):1000):periods[cfg.period];
+ timerStep=trackFrames?(hardware?min(readPeriod(),1000):1000):readPeriod();
  sensorElapsed=frameElapsed=0;
  if(trackFrames||hardware)SetTimer(host,TIMER_SENSORS,timerStep,NULL);
  else KillTimer(host,TIMER_SENSORS);
@@ -194,9 +199,9 @@ static void syncTimers(void){
 static BOOL tick(void){
  BOOL changed=FALSE,hardware=FALSE,framesReady=FALSE;
  sensorElapsed+=timerStep;
- if(sensorElapsed>=periods[cfg.period]){
+ if(sensorElapsed>=readPeriod()){
   sensorElapsed=0;
-  if(sensorMask){sample();sensorStatus();hardware=changed=TRUE;}
+  if(sensorMask){sample();sensorStatus();controlFans();hardware=changed=TRUE;}
  }
  if(trackFrames){
   frameElapsed+=timerStep;
@@ -335,7 +340,7 @@ static BOOL waitingForLogin(void){
 }
 static void retryLogin(void){
  if(!loginRetries)return;
- if(waitingForRyzen()&&(!sensor.device||!sensor.mutex))initRyzen();
+ if(waitingForRyzen()&&(!sensor.io.device||!sensor.io.mutex))initRyzen();
  if((sensorMask&S_GPU_ALL)&&!dev){closeNv();initNv();}
  if(!bar||!IsWindow(bar))attach();
  sample();sensorStatus();updateTrayIcons();
@@ -383,16 +388,16 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(settings)updateSettings();postRefresh();return 0;
  case WM_POWERBROADCAST:
   if(h==host&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC)){
-   resetMotion();resetLimits();endAlertDemo();closeAlertView();postRefresh();
+   stopFans(fanRunning);resetMotion();resetLimits();endAlertDemo();closeAlertView();postRefresh();
   }
   return TRUE;
- case WM_ENDSESSION:if(w)stopTrace();return 0;
+ case WM_ENDSESSION:if(w){stopFans(fanRunning);stopTrace();}return 0;
  case WM_DESTROY:
   if(h!=host){
    if(panel==h){panel=NULL;resetMotion();}
    if(host&&panelRequested)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
   }
-  resetMotion();closeAlertView();shutdownOverlay();
+  stopFans(fanRunning);resetMotion();closeAlertView();shutdownOverlay();
   if(barHook)UnhookWinEvent(barHook);
   if(settings)DestroyWindow(settings);
   removeTrayIcons();
@@ -490,6 +495,7 @@ static HRESULT updateStartup(HWND old){
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  instance=inst;
+ if(!wcsncmp(args,L"/fan-watch ",11))return fanWatchMain(args+11);
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
  BOOL capture=!lstrcmpiW(args,L"/fps")||!lstrcmpiW(args,L"/fps-settings");
  BOOL sensors=!lstrcmpiW(args,L"/sensor")||!lstrcmpiW(args,L"/sensor-settings");
@@ -551,6 +557,6 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE prev,PWSTR args,int show){
  MSG msg;while(GetMessageW(&msg,NULL,0,0)>0){
   if(settings && uiKey(&msg))continue;TranslateMessage(&msg);DispatchMessageW(&msg);
  }
- stopTrace();setTarget(0);closeSensors();dropSurface(&picture);DestroyIcon(ni.hIcon);
+ stopFans(fanRunning);stopTrace();setTarget(0);closeSensors();dropSurface(&picture);DestroyIcon(ni.hIcon);
  return 0;
 }

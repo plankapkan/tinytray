@@ -67,7 +67,7 @@ static void testAlertProfile(void){
  CHECK(!readProfileBytes(&c,testProfile.bytes,V12_SIZE+1,TRUE));
  CHECK(!readProfileBytes(&c,testProfile.bytes,sizeof c,TRUE));
  testHistory=prior;testProfile=profile;ui.history=before;ui.historyLoaded=loaded;ui.historyError=failed;
- printf("v11/v12 -> v13: F3, icons, plots, limits, five history slots, import and validation OK (%zu bytes)\n",sizeof(Config));
+ printf("v11/v12 -> v14: F3, icons, plots, limits, five history slots, import and validation OK (%zu bytes)\n",sizeof(Config));
 }
 static void testAlertRules(void){
  cfg=preset(0);data=example(FALSE);resetLimits();

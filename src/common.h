@@ -23,7 +23,12 @@ static unsigned activeAlertBits(void);
 static BOOL stripNeeded(const Config *c);
 static void clearFrameLimit(void);
 static BOOL iconPickerVisible(void);
+#include "pawnio.h"
 #include "ryzen.h"
+static BOOL fanPageVisible(void);
+static unsigned fanRunning,fanSensorInputs;
+#include "fan-board.h"
+#include "fan-gpu.h"
 #include "telemetry.h"
 #include "present.h"
 #include "trace.h"

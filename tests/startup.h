@@ -88,7 +88,7 @@ static void testStartupUi(void){
 // Last test, after real sensors have been released. Only our private
 // message window receives timers and status properties, never Explorer.
 static void testLoginReadiness(void){
- CHECK(!sensorMask&&!dev&&!sensor.lib&&!settings&&!host);
+ CHECK(!sensorMask&&!dev&&!sensor.io.lib&&!settings&&!host);
  cfg=preset(0);cfg.tray.panel=cfg.tray.enabled=cfg.game.enabled=0;
  CHECK(!wantedSensors(&cfg));
  host=CreateWindowExW(0,L"STATIC",L"",0,0,0,0,0,HWND_MESSAGE,NULL,instance,NULL);

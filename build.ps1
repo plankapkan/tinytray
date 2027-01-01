@@ -23,6 +23,10 @@ try {
     if ($module.Hash -ne 'DAE74615761B78BDF064DFB3E136252DDCC6FC727D88F14738D0E5800D427A91') {
         throw 'Unexpected PawnIO module'
     }
+    $lpc = Get-FileHash -LiteralPath 'vendor\PawnIO\LpcIO.bin' -Algorithm SHA256
+    if ($lpc.Hash -ne 'B3896A1CAB0D808FCA31FE2EBCAE045D59DAC690DA87B17C858BB8DA357EB45E') {
+        throw 'Unexpected PawnIO LPC module'
+    }
     New-Item -ItemType Directory -Force -Path '.build' | Out-Null
     & $ZigPath rc /fo .build/tiny.res tiny.rc
     if ($LASTEXITCODE) { throw 'Resource compilation failed' }

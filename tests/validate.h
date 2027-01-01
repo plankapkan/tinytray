@@ -229,12 +229,12 @@ static void validate(void){
  puts("Frame statistics, gaps, boundaries and conditional FG checks OK");
  cfg=base;
  for(int k=0;k<BLOCKS;k++)cfg.enabled[k]=k==BLOCK_RAM;
- refreshSensors();CHECK(sensorMask==S_RAM&&data.ramTotal>0&&!query&&!nvModule&&!sensor.lib);
+ refreshSensors();CHECK(sensorMask==S_RAM&&data.ramTotal>0&&!query&&!nvModule&&!sensor.io.lib);
  cfg.enabled[BLOCK_RAM]=0;cfg.enabled[BLOCK_FPS]=1;refreshSensors();
  CHECK(!sensorMask&&framesWanted()&&!query&&!dev);
  cfg.enabled[BLOCK_FPS]=0;CHECK(!framesWanted());
  cfg=preset(2);refreshSensors();CHECK(sensorMask==(S_CPU|S_GPU|S_RAM));
- CHECK(!coreCount&&!perf&&!thermal&&!sensor.lib&&data.gpuTemp==-1&&data.vram==-1);
+ CHECK(!coreCount&&!perf&&!thermal&&!sensor.io.lib&&data.gpuTemp==-1&&data.vram==-1);
  cfg=base;refreshSensors();CHECK(sensorMask==(S_CPU_ALL|S_GPU_ALL|S_RAM));
  puts("Selective polling RAM / FPS / minimal / full preset OK");
  validateUX();

@@ -86,6 +86,7 @@ typedef struct {
  COLORREF color;
 } LoadPlot;
 #include "alert-options.h"
+#include "fan-curves.h"
 typedef struct {
  DWORD version;
  int enabled[BLOCKS], order[BLOCKS], show[OPTIONS];
@@ -101,6 +102,7 @@ typedef struct {
  TrayOptions tray;
  LoadPlot plots[LOAD_PLOTS];
  AlertOptions alerts;
+ FanOptions fans;
 } Config;
 static unsigned selectedIcons(const Config *c){return c->tray.enabled?c->tray.selected:0;}
 
@@ -113,8 +115,10 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x5454000du
-// v12 is larger than current profiles. Only the threshold fields are retained.
+#define CONFIG_VERSION 0x5454000eu
+#define V13_SIZE offsetof(Config,fans)
+_Static_assert(V13_SIZE==1656,"v13 profile compatibility");
+// v12 used a different layout after the v11 prefix.
 #define V12_SIZE 1816u
 #define PROFILE_CAPACITY (sizeof(Config)>V12_SIZE?sizeof(Config):V12_SIZE)
 typedef struct {
@@ -169,7 +173,7 @@ static Config preset(int type){
   c.show[O_FPS]=c.show[O_CPU]=c.show[O_GPU]=c.show[O_MEMPERCENT]=1;
   c.show[O_LABEL]=c.show[O_SEP]=c.show[O_BOLD]=1;
  }
- c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();defaultPlots(&c);c.alerts=alertDefaults();
+ c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();defaultPlots(&c);c.alerts=alertDefaults();defaultFans(&c.fans);
  return c;
 }
 static BOOL valid(const Config *p){
@@ -180,7 +184,7 @@ static BOOL valid(const Config *p){
   if((unsigned)p->order[j]>=BLOCKS || (unsigned)p->enabled[j]>1)return FALSE;
   seen|=1u<<p->order[j];
  }
- if(seen!=15||!validAlerts(&p->alerts))return FALSE;
+ if(seen!=15||!validAlerts(&p->alerts)||!validFans(&p->fans))return FALSE;
  if((unsigned)p->tray.panel>1||(unsigned)p->tray.enabled>1||(unsigned)p->tray.appIcon>1||
     (p->tray.compactTemps&~TI_TEMPS)||(p->tray.selected|p->tray.units)>=TI_BIT(TI_COUNT)||(p->tray.enabled&&!p->tray.selected))return FALSE;
  const NumberFont *font=&p->tray.font;
@@ -239,7 +243,10 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
   c->version=CONFIG_VERSION;
  }else if(n==V11_SIZE&&c->version==0x5454000bu){
   c->version=CONFIG_VERSION;
+ }else if(n==V13_SIZE&&c->version==0x5454000du){
+  c->version=CONFIG_VERSION;
  }else if(n!=sizeof(*c))return FALSE;
+ if(n<=V13_SIZE)defaultFans(&c->fans);
  if(n<=V11_SIZE)c->alerts=alertDefaults();
  if(n<=V10_SIZE)defaultPlots(c);
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
@@ -255,7 +262,7 @@ static BOOL readProfileBytes(Config *out,const BYTE *bytes,DWORD n,BOOL installe
   memcpy(&c,bytes,V11_SIZE);
   if(c.version!=0x5454000cu)return FALSE;
   memcpy(&legacy,bytes+V11_SIZE,sizeof legacy);
-  c.version=CONFIG_VERSION;c.alerts=alertDefaults();
+  c.version=CONFIG_VERSION;c.alerts=alertDefaults();defaultFans(&c.fans);
   c.alerts.enabled=legacy.enabled;c.alerts.place=legacy.place;
   c.alerts.onlyBlocks=legacy.onlyBlocks;c.alerts.requireAll=legacy.requireAll;
   c.alerts.limitMask=legacy.limitMask;
@@ -313,12 +320,14 @@ typedef struct {
  WCHAR tech[12];
  int values[180], lows[180];
  LoadHistory loads[LOAD_PLOTS];
+ int rpm[FAN_COUNT],duty[FAN_COUNT];
 } Metrics;
 static Metrics data;
 static WCHAR tempSource[128];
 static void blank(Metrics *m){
  ZeroMemory(m,sizeof(*m));
  m->cpuTemp=m->gpuTemp=m->gpu=m->vram=-1;
+ for(int i=0;i<FAN_COUNT;i++)m->rpm[i]=m->duty[i]=-1;
 }
 static void history(Metrics *m){
  if(m->count==180){
@@ -338,6 +347,9 @@ static Metrics example(BOOL withFG){
  m.values[16]=119;m.values[17]=20;m.values[18]=144;m.values[20]=37;m.values[21]=3;
  m.values[22]=42;m.lows[16]=2;m.lows[19]=12;m.lows[22]=3;
  if(withFG){m.generated=288;lstrcpyW(m.tech,L"DLSS");}
+ const int rpm[FAN_COUNT]={1060,2100,840,750,530,530,0,0,1420,1430};
+ const int duty[FAN_COUNT]={32,50,37,35,30,30,0,0,46,46};
+ memcpy(m.rpm,rpm,sizeof rpm);memcpy(m.duty,duty,sizeof duty);
  exampleLoads(m.loads);
  return m;
 }

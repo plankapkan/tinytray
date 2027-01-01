@@ -30,7 +30,7 @@
 #define UI_INK RGB(0,0,0)
 #define UI_WARN RGB(238,193,118)
 enum { U_TEXT,U_SMALL,U_MED,U_TITLE,U_MONO,U_ICON,U_BIG,U_SM_BOLD,U_FONTS };
-enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_ICONS, PG_ALERTS, PG_COUNT };
+enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_ICONS, PG_ALERTS, PG_FANS, PG_COUNT };
 enum {
  A_TAB=10,A_PICK=30,A_TOGGLE=40,A_UP=50,A_DOWN=60,A_OPTION=80,A_COLOR=130,
  A_SIZE=160,A_GAP,A_BG,A_FG,A_PAD,A_SECONDS,A_GWIDTH,A_GHEIGHT,A_THRESH,A_CWIDTH,A_CMAX,
@@ -43,7 +43,10 @@ enum {
  A_ICON_VIEW=470,A_NUM_OUTLINE=472,A_NUM_SIZE,A_NUM_RESET,A_MARK_COLOR,A_ICON_UNIT,A_TEMP_UNIT=477,A_NUM_WINDOWS=479,A_MARK=480,A_NUM_WEIGHT=490,A_MARK_WEIGHT=500,A_STARTUP=510,A_STARTUP_RETRY,
  A_PLOT_ENABLE=520,A_PLOT_OPEN=524,A_PLOT_STYLE=530,A_PLOT_TINT=535,A_PLOT_SCALE=540,A_PLOT_SECONDS,A_PLOT_WIDTH,A_PLOT_HEIGHT,
  A_AL_ENABLE=550,A_AL_TEST,A_AL_RESET,A_AL_LIMIT,A_AL_MARGIN,A_AL_SHOW_DELAY,A_AL_HIDE_DELAY,
- A_AL_PLACE=560,A_AL_COMBINE=563,A_AL_ONLY=565,A_AL_PICK=570,A_AL_FIXED=580
+ A_AL_PLACE=560,A_AL_COMBINE=563,A_AL_ONLY=565,A_AL_PICK=570,A_AL_FIXED=580,
+ A_FAN_SELECT=600,A_FAN_STRIP=610,A_FAN_INPUT=620,A_FAN_USE=624,A_FAN_MIX=628,
+ A_FAN_FLOOR=632,A_FAN_RISE,A_FAN_FALL,A_FAN_SMOOTH,A_FAN_TEST_VALUE,
+ A_FAN_POINT=640,A_FAN_ARM=650,A_FAN_DEFAULT,A_FAN_COPY,A_FAN_PASTE,A_FAN_STOP,A_FAN_TEST,A_FAN_END
 };
 typedef struct {int id,x,y,w,h,lo,hi;int *slider;} Hit;
 typedef struct {FILETIME time; Config config;} RestorePoint;
@@ -59,6 +62,10 @@ typedef struct {
  BOOL keyboard,recording,previewOnly;
  int previewTarget,wheelTarget,iconIndex;
  int alertIndex,alertCacheIndex;
+ int fanChannel,fanSource,fanPoint,fanTestValue;
+ BOOL testingFan,hasFanCopy;
+ unsigned fanArm;
+ FanRule fanCopy;
  BOOL alertCache;
  BOOL iconFonts;
  int fontScope,fontIndex,fontTop,wheel,seekLength;
@@ -82,9 +89,9 @@ typedef struct {
 static SettingsState ui;
 // A machine privilege must never be enabled by importing a profile.
 static int startupEdit(void){return ui.startupWanted-ui.startupSaved;}
-static BOOL changedSettings(void){return startupEdit()||memcmp(&cfg,&ui.before,sizeof cfg);}
+static BOOL changedSettings(void){return ui.fanArm||startupEdit()||memcmp(&cfg,&ui.before,sizeof cfg);}
 
-static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре",L"Значки",L"Оповещения"};
+static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре",L"Значки",L"Оповещения",L"Охлаждение"};
 static const WCHAR *periodNames[]={L"0,5 секунды",L"1 секунда",L"2 секунды",L"3 секунды",L"5 секунд"};
 static const WCHAR *groupNames[]={L"Кадры в секунду",L"Процессор",L"Видеокарта",L"Оперативная память"};
 static const WCHAR *optionNames[]={

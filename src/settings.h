@@ -8,6 +8,7 @@ static void showPage(int page);
 static void endTraySample(void);
 #include "ui-icons.h"
 #include "ui-alerts.h"
+#include "ui-fans.h"
 #include "ui-window.h"
 static BOOL iconPickerVisible(void){return settings&&ui.page==PG_ICONS&&!IsIconic(settings);}
 #define TIMER_TRAY_SAMPLE 20
@@ -132,12 +133,15 @@ static BOOL commitStartup(int change){
  return TRUE;
 }
 static void saveSettings(void){
+ unsigned edited=editedSessions();
  if(!validateEdits())return;
+ if(!confirmFans(edited)){registerShortcut(&ui.before.game);return;}
  if(!applyConfig(TRUE)){
   registerShortcut(&ui.before.game);
   return;
  }
  if(host&&settings){
+  applyFans(edited);
   if(!cfg.game.enabled)stopGame();
   shortcutTip();refreshAppTip();
   DestroyWindow(settings);
@@ -148,7 +152,10 @@ static void showPage(int page){
  ui.alertCache=FALSE;
  if(page!=PG_GAME)closeSample();
  if(page!=PG_PLACE)endTraySample();
+ BOOL fanChange=(ui.page==PG_FANS)!=(page==PG_FANS);
  ui.page=page;ui.wheel=ui.wheelTarget=0;
+ if(page==PG_FANS&&fanChange)fanChoose(ui.fanChannel);
+ if(fanChange&&settings){syncTimers();postRefresh();}
  if(page==PG_ALERTS)ui.alertIndex=selectedExample();
  if(page==PG_INPUT)queryStartup();
  if(page==PG_GAME)ui.previewTarget=2;
@@ -163,6 +170,7 @@ static void act(int id){
  else if(id==A_PREVIEW||id==A_PREVIEW_GAME)ui.previewTarget=id==A_PREVIEW_GAME?2:1;
  else if(id>=A_SECTION&&id<A_SECTION+PG_COUNT)showPage(id-A_SECTION);
  else if(id==A_GO_INPUT){showPage(PG_INPUT);ui.focus=A_TAB+PG_INPUT;}
+ else if(id>=A_FAN_SELECT&&id<A_FAN_END)fanAction(id);
  else if(id>=A_AL_ENABLE&&id<A_AL_FIXED+TI_COUNT)alertAction(id);
  else if(id>=A_FAMILY&&id<A_FAMILY+VISIBLE_FACES)selectFace(ui.fontTop+id-A_FAMILY,FALSE);
  else if(id>=A_SCOPE&&id<A_SCOPE+3){ui.fontScope=id-A_SCOPE;selectCurrentFace();}
@@ -267,8 +275,10 @@ static void changeSlider(Hit a,int value){
  }
  if(a.id==A_WARM)value=min(value,style->hot-1);
  if(a.id==A_HOT)value=max(value,style->warm+1);
- if(*a.slider==value)return;
- previewSlider(a.id);*a.slider=value;ui.notice[0]=0;invalidateUI();postRefresh();
+ if(*a.slider==value&&(a.id!=A_FAN_TEST_VALUE||ui.testingFan))return;
+ if(a.id==A_FAN_TEST_VALUE)ui.testingFan=TRUE;
+ previewSlider(a.id);*a.slider=value;ui.notice[0]=0;invalidateUI();
+ if(ui.page!=PG_FANS)postRefresh();
 }
 static void slide(Hit a,int x){
  if(!a.slider)return;
@@ -314,6 +324,11 @@ static BOOL uiKey(MSG *m){
   return TRUE;
  }
  Hit a=which(ui.focus);
+ if(fanPointId(a.id)&&m->wParam>=VK_LEFT&&m->wParam<=VK_DOWN){
+  int step=GetKeyState(VK_SHIFT)<0?5:1;
+  adjustFanPoint(a.id,(m->wParam==VK_RIGHT?step:m->wParam==VK_LEFT?-step:0),
+                 (m->wParam==VK_UP?step:m->wParam==VK_DOWN?-step:0));return TRUE;
+ }
  if(a.slider&&ui.keyboard&&(m->wParam==VK_LEFT||m->wParam==VK_RIGHT)){
   int step=a.id==A_LIMIT?10:1;
   if(GetKeyState(VK_SHIFT)<0)step*=5;
@@ -350,12 +365,13 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   int px=logical(pos.x),py=logical(pos.y);
   Hit a=at(px,py);
   BOOL fonts=pickingFont()&&overFamilies(px,py);
-  if(!fonts&&!a.slider)return 0;
+  if(!fonts&&!a.slider&&!fanPointId(a.id))return 0;
   int wheelTarget=fonts?A_FONTTRACK:a.id;
   if(ui.wheelTarget!=wheelTarget){ui.wheelTarget=wheelTarget;ui.wheel=0;}
   ui.wheel+=GET_WHEEL_DELTA_WPARAM(w);
   int steps=ui.wheel/WHEEL_DELTA;ui.wheel-=steps*WHEEL_DELTA;
   if(!steps)return 0;
+  if(fanPointId(a.id)){adjustFanPoint(a.id,0,steps);return 0;}
   if(fonts){
    ui.keyboard=FALSE;selectFace(ui.fontIndex-steps,TRUE);return 0;
   }
@@ -367,16 +383,18 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  }
  case WM_MOUSEMOVE:{
   Hit a=at(x,y);
-  if(ui.drag.id==A_FONTTRACK)fontScrollAt(y);else if(ui.drag.slider)slide(ui.drag,x);
+  if(fanPointId(ui.drag.id))dragFanPoint(ui.drag.id,x,y);
+  else if(ui.drag.id==A_FONTTRACK)fontScrollAt(y);else if(ui.drag.slider)slide(ui.drag,x);
   if(a.id!=ui.hot){ui.hot=a.id;invalidateUI();}
   TRACKMOUSEEVENT t={sizeof t,TME_LEAVE,h,0};TrackMouseEvent(&t);
-  SetCursor(LoadCursorW(NULL,a.slider?IDC_SIZEWE:a.id?IDC_HAND:IDC_ARROW));return 0;
+  SetCursor(LoadCursorW(NULL,fanPointId(ui.drag.id)||fanPointId(a.id)?IDC_SIZEALL:a.slider?IDC_SIZEWE:a.id?IDC_HAND:IDC_ARROW));return 0;
  }
  case WM_MOUSELEAVE:ui.hot=0;invalidateUI();return 0;
  case WM_LBUTTONDOWN:{
   Hit a=at(x,y);
   if(ui.recording&&a.id!=A_GAME_BIND){ui.recording=FALSE;ui.notice[0]=0;invalidateUI();}
   ui.keyboard=FALSE;ui.pressed=ui.focus=a.id;ui.drag=a;
+  if(fanPointId(a.id))ui.fanPoint=a.id-A_FAN_POINT;
   if(a.id){SetCapture(h);if(a.id==A_FONTTRACK)fontScrollAt(y);else slide(a,x);invalidateUI();}
   return 0;
  }
@@ -396,7 +414,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_DESTROY:
   for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);
   endAlertDemo();traySample=FALSE;freeFamilies();dropPreviews();
-  settings=NULL;if(host)postRefresh();return 0;
+  settings=NULL;if(host){if(ui.page==PG_FANS||ui.fanArm)syncTimers();postRefresh();}return 0;
  }
  return DefWindowProcW(h,msg,w,l);
 }
@@ -440,7 +458,7 @@ static void openGameSettings(void){
 }
 static void updateSettings(void){
  if(!settings||IsIconic(settings))return;
- if(ui.page==PG_INPUT){invalidateUI();return;}
+ if(ui.page==PG_INPUT||ui.page==PG_FANS){invalidateUI();return;}
  if(ui.page==PG_PROFILES)return;
  if(ui.page==PG_ALERTS){
   RECT live={0,sc(ROW_TOP),sc(UI_W),sc(ROW_TOP+ROW_H)};

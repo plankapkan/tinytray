@@ -11,3 +11,5 @@
 *.png binary
 *.ico binary
 vendor/PawnIO/** -text
+# Preserve the exact upstream Pawn module, including the blank line at 291.
+vendor/PawnIO/src/LpcIO.p whitespace=-blank-at-eol

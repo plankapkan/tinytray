@@ -3,10 +3,7 @@
 #include <cpuid.h>
 enum { RYZEN_NONE, RYZEN_NO_DRIVER, RYZEN_NEEDS_ADMIN, RYZEN_BUSY, RYZEN_READY, RYZEN_UNAVAILABLE };
 static struct {
- HMODULE lib;
- HANDLE device,mutex;
- HRESULT (WINAPI *execute)(HANDLE,PCSTR,const ULONG64*,SIZE_T,PULONG64,SIZE_T,PSIZE_T);
- HRESULT (WINAPI *close)(HANDLE);
+ PawnModule io;
  HRESULT status;
  int state,last;
  ULONGLONG updated;
@@ -19,9 +16,7 @@ static BOOL elevated(void){
  return elevation.TokenIsElevated!=0;
 }
 static void releaseRyzen(void){
- if(sensor.device && sensor.close)sensor.close(sensor.device);
- if(sensor.mutex)CloseHandle(sensor.mutex);
- if(sensor.lib)FreeLibrary(sensor.lib);
+ pawnStop(&sensor.io);
  ZeroMemory(&sensor,sizeof sensor);
 }
 static void initRyzen(void){
@@ -32,35 +27,10 @@ static void initRyzen(void){
  unsigned family=(a>>8)&15;
  if(family==15)family+=(a>>20)&255;
  if(family<0x17||family>0x1a)return;
- sensor.state=RYZEN_NO_DRIVER;
- // Only use the machine-wide installation directory, never executable search paths.
- WCHAR path[MAX_PATH]={0};
- if(FAILED(SHGetFolderPathW(NULL,CSIDL_PROGRAM_FILES,NULL,SHGFP_TYPE_CURRENT,path))||
-    lstrlenW(path)>MAX_PATH-30)return;
- lstrcatW(path,L"\\PawnIO\\PawnIOLib.dll");
- if(GetFileAttributesW(path)==INVALID_FILE_ATTRIBUTES)return;
- sensor.lib=LoadLibraryExW(path,NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
- if(!sensor.lib)return;
- HRESULT (WINAPI *openSensor)(PHANDLE)=(void*)GetProcAddress(sensor.lib,"pawnio_open");
- HRESULT (WINAPI *loadModule)(HANDLE,const UCHAR*,SIZE_T)=(void*)GetProcAddress(sensor.lib,"pawnio_load");
- sensor.execute=(void*)GetProcAddress(sensor.lib,"pawnio_execute");
- sensor.close=(void*)GetProcAddress(sensor.lib,"pawnio_close");
- if(!sensor.execute||!sensor.close||!openSensor||!loadModule)return;
- sensor.state=RYZEN_UNAVAILABLE;
- HRSRC res=FindResourceW(NULL,MAKEINTRESOURCEW(201),RT_RCDATA);
- if(!res)return;
- const BYTE *blob=LockResource(LoadResource(NULL,res));DWORD size=SizeofResource(NULL,res);
- if(!blob || !size)return;
- sensor.status=openSensor(&sensor.device);
- if(SUCCEEDED(sensor.status))sensor.status=loadModule(sensor.device,blob,size);
- if(FAILED(sensor.status)){
-  HRESULT err=sensor.status;releaseRyzen();sensor.status=err;
-  sensor.state=(err==E_ACCESSDENIED&&!elevated())?RYZEN_NEEDS_ADMIN:RYZEN_UNAVAILABLE;
-  return;
- }
- sensor.mutex=CreateMutexExW(NULL,L"Global\\Access_PCI",0,SYNCHRONIZE|MUTEX_MODIFY_STATE);
- if(!sensor.mutex){sensor.status=HRESULT_FROM_WIN32(GetLastError());return;}
- sensor.state=RYZEN_BUSY;
+ sensor.status=pawnStart(&sensor.io,201,L"Global\\Access_PCI");
+ if(SUCCEEDED(sensor.status))sensor.state=RYZEN_BUSY;
+ else if(sensor.status==HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND))sensor.state=RYZEN_NO_DRIVER;
+ else sensor.state=(sensor.status==E_ACCESSDENIED&&!elevated())?RYZEN_NEEDS_ADMIN:RYZEN_UNAVAILABLE;
 }
 static int decodeRyzen(DWORD value){
  // THM_TCON_CUR_TMP in eighths of a degree. Newer CPUs can also use TJ_SEL.
@@ -69,13 +39,11 @@ static int decodeRyzen(DWORD value){
  return temp8>=8 && temp8<=125*8 ? (temp8+4)/8 : -1;
 }
 static int ryzenTemperature(void){
- if(!sensor.device||!sensor.mutex)return -1;
- DWORD status=WaitForSingleObject(sensor.mutex,8);
- if(status==WAIT_OBJECT_0||status==WAIT_ABANDONED){
+ if(pawnLock(&sensor.io,8)){
   const ULONG64 packageSensor=0x59800;
   ULONG64 result=0;SIZE_T count=0;
-  sensor.status=sensor.execute(sensor.device,"ioctl_read_smn",&packageSensor,1,&result,1,&count);
-  ReleaseMutex(sensor.mutex);
+  sensor.status=sensor.io.execute(sensor.io.device,"ioctl_read_smn",&packageSensor,1,&result,1,&count);
+  ReleaseMutex(sensor.io.mutex);
   int t=SUCCEEDED(sensor.status)&&count==1?decodeRyzen((DWORD)result):-1;
   if(t>0){sensor.state=RYZEN_READY;sensor.updated=GetTickCount64();sensor.last=t;return t;}
  }

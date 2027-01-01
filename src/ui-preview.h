@@ -52,7 +52,7 @@ static BOOL sameGeometry(RECT bounds,Slot tray,Slot base){
  return EqualRect(&ui.bounds,&bounds)&&!memcmp(&ui.tray,&tray,sizeof tray)&&!memcmp(&ui.baseTray,&base,sizeof base);
 }
 static void syncPreviewBounds(void){
- if(!settings||IsIconic(settings))return;
+ if(!settings||IsIconic(settings)||ui.page==PG_FANS)return;
  if(ui.page==PG_ALERTS){
   RECT screen=alertScreen();Slot area=alertSlot(screen.right-screen.left);
   if(!EqualRect(&ui.bounds,&screen)||memcmp(&ui.tray,&area,sizeof area))invalidateUI();

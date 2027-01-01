@@ -203,6 +203,20 @@ static void chart(Paint *p){
 }
 #include "load-plot.h"
 
+static void fanText(Paint *p,int start,int stop,int origin){
+ static const WCHAR *names[FAN_COUNT]={L"FAN",L"PUMP",L"S1",L"S2",L"S3",L"S4",L"S5",L"S6",L"F1",L"F2"};
+ BOOL any=FALSE;
+ for(int k=start;k<stop;k++)if(cfg.fans.strip&FAN_BIT(k)){
+  WCHAR text[24];
+  if(p->x>origin)p->x+=gap(p)+px(p,3);
+  word(p,F_UNIT,UNIT,names[k]);p->x+=px(p,3);
+  if(p->m->rpm[k]>=0)wsprintfW(text,L"%d",p->m->rpm[k]);else lstrcpyW(text,L"—");
+  word(p,F_VALUE,VALUE,text);any=TRUE;
+ }
+ if(any&&cfg.show[O_UNIT]){
+  p->x+=px(p,3);word(p,F_UNIT,UNIT,cfg.show[O_LATIN]?L"RPM":L"об/мин");
+ }
+}
 static void block(Paint *p,int id){
  const Metrics *m=p->m;int *on=cfg.show;
  int spacing=gap(p),base=p->x;
@@ -231,7 +245,7 @@ static void block(Paint *p,int id){
  }else if(id==BLOCK_CPU){
   int temp=on[O_CPUTEMP]&&m->cpuTemp>=0;
   BOOL clock=(on[O_FREQ]||on[O_FREQMAX])&&m->clock>0;
-  if(!on[O_CPU]&&!on[O_PEAK]&&!temp&&!clock&&!(on[O_CORES]&&m->num))return;
+  if(!(cfg.fans.strip&FAN_BOARD_BITS)&&!on[O_CPU]&&!on[O_PEAK]&&!temp&&!clock&&!(on[O_CORES]&&m->num))return;
   label(p,CPU_COLOR,L"CPU");int a=p->x;
   if(on[O_CPU]){wsprintfW(s,L"%d%%",m->cpu);word(p,F_VALUE,VALUE,s);}
   if(on[O_PEAK]){wsprintfW(s,on[O_CPU]?L"/↑%d%%":L"↑%d%%",m->peak);word(p,F_VALUE,VALUE,s);}
@@ -252,11 +266,12 @@ static void block(Paint *p,int id){
    }
    if(on[O_UNIT]){p->x+=px(p,2);word(p,F_UNIT,UNIT,on[O_LATIN]?L"GHz":L"ГГц");}
   }
+  if(cfg.fans.strip&FAN_BOARD_BITS)fanText(p,0,FAN_GPU,a);
  }else if(id==BLOCK_GPU){
   BOOL load=on[O_GPU]&&m->gpu>=0,temp=on[O_GPUTEMP]&&m->gpuTemp>=0;
   BOOL mem=m->vram>=0&&(on[O_USEDVRAM]||on[O_TOTALVRAM]);
   BOOL plot=cfg.plots[PLOT_GPU].enabled&&m->gpu>=0;
-  if(!load&&!temp&&!mem&&!plot)return;
+  if(!load&&!temp&&!mem&&!plot&&!(cfg.fans.strip&FAN_GPU_BITS))return;
   label(p,GPU_COLOR,L"GPU");int a=p->x;
   if(load){wsprintfW(s,L"%d%%",m->gpu);word(p,F_VALUE,VALUE,s);}
   if(plot){if(p->x>a)p->x+=spacing;loadChart(p,PLOT_GPU);}
@@ -268,6 +283,7 @@ static void block(Paint *p,int id){
    if(p->x>a)p->x+=2*spacing+px(p,3);
    memoryText(p,m->vram,m->vramTotal,on[O_USEDVRAM],on[O_TOTALVRAM],SECONDARY);
   }
+  if(cfg.fans.strip&FAN_GPU_BITS)fanText(p,FAN_GPU,FAN_COUNT,a);
  }else if(id==BLOCK_RAM){
   BOOL plot=cfg.plots[PLOT_RAM].enabled;
   if(!m->ramTotal||(!on[O_USEDMEM]&&!on[O_TOTALMEM]&&!on[O_MEMPERCENT]&&!plot))return;

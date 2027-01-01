@@ -7,7 +7,7 @@
 // Use genuine HICONs but keep all notification changes off the user's desktop.
 static BOOL WINAPI recordNotification(DWORD op,PNOTIFYICONDATAW entry);
 #define Shell_NotifyIconW recordNotification
-typedef struct {DWORD n;BYTE bytes[12288];} TestValue;
+typedef struct {DWORD n;BYTE bytes[16384];} TestValue;
 static TestValue testProfile,testHistory;
 static int registryWrites;
 static BOOL denyHistory,denyProfile;
@@ -35,7 +35,9 @@ static LSTATUS WINAPI testWrite(HKEY key,LPCWSTR path,LPCWSTR name,DWORD type,LP
 #define RegSetKeyValueW testWrite
 #include "startup-stub.h"
 #define wWinMain ApplicationMain
+#define TINYTRAY_FAN_TEST
 #include "../src/main.c"
+#include "fan-stubs.h"
 #undef wWinMain
 static void bmp(Surface *s,const WCHAR *name){
  HANDLE f=CreateFileW(name,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,0,NULL);
@@ -56,7 +58,9 @@ _Static_assert(sizeof(StyleHistory)<=sizeof testHistory.bytes,"history fixture c
 #include "plots.h"
 #include "alerts.h"
 #include "motion.h"
+#include "fans.h"
 int wmain(int argc,WCHAR **argv){
+ if(argc==3&&!lstrcmpW(argv[1],L"/fan-watch"))return fanWatchMain(argv[2]);
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
  if(!icon){fprintf(stderr,"Missing app icon\n");return 2;}
@@ -88,6 +92,6 @@ int wmain(int argc,WCHAR **argv){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();testAlerts();testMotion();validate();
+ data=actual;testFans();testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();testAlerts();testMotion();validate();
  closeSensors();testLoginReadiness();DestroyIcon(icon);return 0;
 }
