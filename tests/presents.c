@@ -4,6 +4,9 @@
 #include <d3d11.h>
 static BOOL stripNeeded(const Config *c){return c->tray.panel;}
 static BOOL iconPickerVisible(void){return FALSE;}
+// This process supplies a swap chain only. The monitor runs in overlay.c.
+static unsigned activeAlertBits(void){return 0;}
+static void clearFrameSpike(void){}
 int wmain(int argc,WCHAR **argv){
  BOOL fixture=argc>1&&!lstrcmpW(argv[1],L"--overlay");
  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

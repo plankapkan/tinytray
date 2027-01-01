@@ -1,5 +1,7 @@
 // An independent click-through top-level surface. No game code or keyboard hooks.
 #define OVERLAY_CLASS L"TinyTray.Overlay.7"
+#define ALERT_CLASS L"TinyTray.Alert.1"
+static BOOL alertOverlaps(POINT pos,int w,int h);
 #define GAME_MOVED (WM_APP+13)
 #define GAME_KEY_A 101
 #define GAME_KEY_B 102
@@ -80,7 +82,7 @@ static LRESULT CALLBACK overlayProc(HWND h,UINT msg,WPARAM w,LPARAM l){
 }
 static void overlayRegister(void){
  WNDCLASSW wc={.lpfnWndProc=overlayProc,.lpszClassName=OVERLAY_CLASS,.hInstance=instance};
- RegisterClassW(&wc);
+ RegisterClassW(&wc);wc.lpszClassName=ALERT_CLASS;RegisterClassW(&wc);
 }
 static void CALLBACK gameEvent(HWINEVENTHOOK hook,DWORD ev,HWND wnd,LONG obj,LONG child,DWORD tid,DWORD time){
  if(!host||!gameWindow||hud.pending)return;
@@ -130,19 +132,22 @@ static POINT gamePoint(RECT r,int w,int h){
  int y=cfg.game.anchor<3?r.top:r.bottom-h;
  return (POINT){x,y};
 }
-static BOOL prepareGame(const Metrics *m,Surface *s,int width,int height){
+static BOOL prepareGameStrip(const Metrics *m,Surface *s,int width,int height,BOOL waiting){
  // Rendering runs entirely on the UI thread. The tray retains its own layout.
  int side=cfg.side,lines=cfg.lines,size=cfg.fontSize,alpha=cfg.opacity;
  cfg.side=0;cfg.lines=cfg.game.rows;cfg.fontSize=cfg.game.fontSize;cfg.opacity=cfg.game.opacity;
  // Keep the requested FPS label visible while the first sample arrives.
  // Never put this placeholder into measurements, charts or the taskbar.
  Metrics pending;
- if(m==&data&&!m->fps&&cfg.quality&&cfg.enabled[BLOCK_FPS]&&cfg.show[O_FPS]){
+ if(waiting&&m==&data&&!m->fps&&cfg.quality&&cfg.enabled[BLOCK_FPS]&&cfg.show[O_FPS]){
   pending=*m;pending.fps=target&&emptySamples<3?-1:-2;m=&pending;
  }
  BOOL ok=prepare(m,s,(Slot){0,width,height});
  cfg.side=side;cfg.lines=lines;cfg.fontSize=size;cfg.opacity=alpha;
  return ok;
+}
+static BOOL prepareGame(const Metrics *m,Surface *s,int width,int height){
+ return prepareGameStrip(m,s,width,height,TRUE);
 }
 static void hideGame(void){
  if(hud.hwnd&&IsWindowVisible(hud.hwnd))ShowWindow(hud.hwnd,SW_HIDE);
@@ -176,6 +181,7 @@ static void updateGame(HWND active,BOOL redraw){
   if(!hud.hwnd)return;
  }
  POINT pos=gamePoint(r,hud.pixels.w,hud.pixels.h);
+ if(alertOverlaps(pos,hud.pixels.w,hud.pixels.h)){hideGame();return;}
  if(paint){
   POINT src={0};
   SIZE size={hud.pixels.w,hud.pixels.h};

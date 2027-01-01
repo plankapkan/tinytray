@@ -28,7 +28,7 @@
 #define UI_DARK RGB(15,18,24)
 #define UI_WARN RGB(238,193,118)
 enum { U_TEXT,U_SMALL,U_MED,U_TITLE,U_MONO,U_ICON,U_BIG,U_SM_BOLD,U_FONTS };
-enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_ICONS, PG_COUNT };
+enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_ICONS, PG_ALERTS, PG_COUNT };
 enum {
  A_TAB=10,A_PICK=30,A_TOGGLE=40,A_UP=50,A_DOWN=60,A_OPTION=80,A_COLOR=130,
  A_SIZE=160,A_GAP,A_BG,A_FG,A_PAD,A_SECONDS,A_GWIDTH,A_GHEIGHT,A_THRESH,A_CWIDTH,A_CMAX,
@@ -39,7 +39,11 @@ enum {
  A_RECALL=370,A_SECTION=390,A_PANEL_ENABLE=405,A_TRAY_ENABLE,A_MAIN_ICON,A_ONLY_ICONS_GAME,
  A_ICON_PICK=410,A_ICON_TOGGLE=420,A_TINT=430,A_WARM=435,A_HOT,A_FIXED,A_LEVEL=440,A_SWATCH=450,
  A_ICON_VIEW=470,A_NUM_OUTLINE=472,A_NUM_SIZE,A_NUM_RESET,A_MARK_COLOR,A_ICON_UNIT,A_TEMP_UNIT=477,A_NUM_WINDOWS=479,A_MARK=480,A_NUM_WEIGHT=490,A_MARK_WEIGHT=500,A_STARTUP=510,A_STARTUP_RETRY,
- A_PLOT_ENABLE=520,A_PLOT_OPEN=524,A_PLOT_STYLE=530,A_PLOT_TINT=535,A_PLOT_SCALE=540,A_PLOT_SECONDS,A_PLOT_WIDTH,A_PLOT_HEIGHT
+ A_PLOT_ENABLE=520,A_PLOT_OPEN=524,A_PLOT_STYLE=530,A_PLOT_TINT=535,A_PLOT_SCALE=540,A_PLOT_SECONDS,A_PLOT_WIDTH,A_PLOT_HEIGHT,
+ A_AL_COLOR=550,A_AL_POPUP,A_AL_TEST,A_AL_RESET,A_AL_WINDOW,A_AL_HOLD,A_AL_DURATION,A_AL_QUIET,
+ A_AL_VIEW=560,A_AL_PLACE=563,A_AL_MIN=566,A_AL_INK=570,A_AL_STEP=573,
+ A_AL_PICK=580,A_AL_TINT=590,A_AL_TRIGGER=600,A_AL_FIXED=610,
+ A_AL_SUSTAIN=620,A_AL_LIMIT,A_AL_MARGIN,A_AL_COMBINE=624,A_AL_ONLY=627,A_AL_EDIT=630
 };
 typedef struct {int id,x,y,w,h,lo,hi;int *slider;} Hit;
 typedef struct {FILETIME time; Config config;} RestorePoint;
@@ -54,6 +58,8 @@ typedef struct {
  int count,scale,width,modal;
  BOOL keyboard,recording,previewOnly;
  int previewTarget,wheelTarget,iconIndex;
+ int alertIndex,alertPage,alertCacheIndex;
+ BOOL alertCache;
  BOOL iconFonts;
  int fontScope,fontIndex,fontTop,wheel,seekLength;
  ULONGLONG seekTime;
@@ -78,7 +84,7 @@ static SettingsState ui;
 static int startupEdit(void){return ui.startupWanted-ui.startupSaved;}
 static BOOL changedSettings(void){return startupEdit()||memcmp(&cfg,&ui.before,sizeof cfg);}
 
-static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре",L"Значки"};
+static const WCHAR *pages[]={L"Показатели",L"Шрифты",L"Оформление",L"Цвета",L"Графики",L"Панель задач",L"Сбор данных",L"Профили",L"В игре",L"Значки",L"Оповещения"};
 static const WCHAR *periodNames[]={L"0,5 секунды",L"1 секунда",L"2 секунды",L"3 секунды",L"5 секунд"};
 static const WCHAR *groupNames[]={L"Кадры в секунду",L"Процессор",L"Видеокарта",L"Оперативная память"};
 static const WCHAR *optionNames[]={
@@ -171,11 +177,12 @@ static int shownFrameMode(void){
  return cfg.enabled[BLOCK_FPS]?cfg.quality:QUALITY_OFF;
 }
 static int frameMode(const Config *c){
- return (c->enabled[BLOCK_FPS]||(selectedIcons(c)&TI_FRAMES))?c->quality:QUALITY_OFF;
+ return (c->enabled[BLOCK_FPS]||(selectedIcons(c)&TI_FRAMES)||
+         (popupMetrics(&c->alerts)&TI_BIT(TI_FPS)))?c->quality:QUALITY_OFF;
 }
 static void setFrameMode(int mode){
  cfg.quality=mode;
- if(mode&&!(selectedIcons(&cfg)&TI_FRAMES))cfg.enabled[BLOCK_FPS]=1;
+ if(mode&&!(selectedIcons(&cfg)&TI_FRAMES)&&!(popupMetrics(&cfg.alerts)&TI_BIT(TI_FPS)))cfg.enabled[BLOCK_FPS]=1;
 }
 static BOOL isHot(int id){return ui.hot==id || (ui.keyboard && ui.focus==id);}
 static void hit(int id,int x,int y,int w,int h){

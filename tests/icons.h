@@ -274,7 +274,7 @@ static void testIconMigrations(void){
  bad=v7;bad.tray.font.weight=2048;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.outline=-1;CHECK(!valid(&bad));
  bad=v7;bad.tray.font.face[LF_FACESIZE-1]=L'a';CHECK(!valid(&bad));
- puts("v7 -> v11: all fields, F3, five saved history entries and input validation OK");
+ puts("v7 -> v12: all fields, F3, five saved history entries and input validation OK");
 }
 static void testOldTrayHistory(DWORD size){
  Config old=preset(0);
@@ -328,7 +328,7 @@ static void testOldTrayHistory(DWORD size){
   CHECK(pt->time.dwLowDateTime==271+(DWORD)i&&pt->config.game.key==VK_F3);
  }
  testHistory=saved;ui.historyLoaded=FALSE;ui.history=(StyleHistory){0};
- printf("v%d -> v11: preserved icon settings, typeface, units and five history entries, charts off OK\n",version);
+ printf("v%d -> v12: preserved icon settings, typeface, units and five history entries, charts off OK\n",version);
 }
 static void testNotificationState(void){
  NOTIFYICONDATAW prev=ni;

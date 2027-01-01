@@ -131,7 +131,7 @@ static void loadForTest(void){
  // RegisterHotKey is shared even across separate desktops. Never reserve a
  // normal user's shortcut for the duration of a benchmark.
  cfg.game.modifiers=MOD_CONTROL|MOD_SHIFT|MOD_ALT;cfg.game.key=VK_F23;
- cfg.tray=trayDefaults();cfg.game.enabled=1;cfg.quality=QUALITY_OS;cfg.selection=GAME_AUTO;cfg.period=1;
+ cfg.alerts=alertDefaults();cfg.tray=trayDefaults();cfg.game.enabled=1;cfg.quality=QUALITY_OS;cfg.selection=GAME_AUTO;cfg.period=1;
 }
 static void startFixture(WCHAR *desktop){
  WCHAR args[]=L"tests\\presents.exe --overlay";
@@ -335,6 +335,7 @@ static void testTray(void){
  testTrayOverDropdown();clickControl(A_UNDO);
  ASSERT_OK(!ui.trying&&cfg.quality==draft.quality&&!cfg.tray.panel&&cfg.tray.enabled);
  cfg=draft;
+ trayClick(MENU_ALERTS);UpdateWindow(settings);ASSERT_OK(ui.page==PG_ALERTS&&which(A_AL_TEST).id);
  trayClick(MENU_GAME);UpdateWindow(settings);ASSERT_OK(ui.page==PG_GAME);
  clickControl(A_TAB+PG_PLACE);
  ASSERT_OK(saveFailures==writes&&!memcmp(&cfg,&draft,sizeof cfg));
@@ -363,12 +364,13 @@ static void nativePlotFlow(void){
  cfg=draft;clickControl(A_TAB+PG_PLACE);
  puts("Native graph cards, switches, drags, live sampling, 1:1 in-game preview and independent stop OK");
 }
+#include "native-alerts.h"
 static void settingsFlow(void){
  Config initial=cfg;
  int writes=saveFailures;
  uiRegister();openSettings();pump(40);
  ASSERT_OK(settings&&IsWindowVisible(settings)&&ui.page==PG_PLACE&&which(A_AUTO).id);
- testTray();nativePlotFlow();
+ testTray();nativePlotFlow();nativeAlertEditor();
  clickControl(A_NATIVE);ASSERT_OK(traySample);
  SendMessageW(settings,WM_TIMER,TIMER_TRAY_SAMPLE,0);UpdateWindow(settings);
  ASSERT_OK(!traySample&&ui.page==PG_PLACE);
@@ -441,7 +443,7 @@ int wmain(int argc,WCHAR **argv){
  ASSERT_OK(saveFailures==1&&warnings==1&&matchesKey(&originalConfig.game));
  ASSERT_OK(!memcmp(&committed,&originalConfig,sizeof committed));cfg=originalConfig;
  puts("Denied profile write leaves previous shortcut and committed profile intact");
- settingsFlow();
+ settingsFlow();nativeAlertDesktop();nativeAutoHide();
  cfg.enabled[BLOCK_GPU]=cfg.enabled[BLOCK_RAM]=1;
  cfg.plots[PLOT_GPU].enabled=cfg.plots[PLOT_RAM].enabled=1;
  cfg.tray.panel=0;cfg.tray.enabled=1;cfg.tray.selected=TI_TEMPS;refresh();pump(60);
@@ -478,6 +480,7 @@ int wmain(int argc,WCHAR **argv){
  pump(160);state(TRUE);
  RECT r;ASSERT_OK(gameClient(fixture,&r));
  ASSERT_OK(r.left==0&&r.top==0&&r.right==GetSystemMetrics(SM_CXSCREEN)&&r.bottom==GetSystemMetrics(SM_CYSCREEN));
+ nativeAlertGame();
  for(int j=0;j<6;j++){
   cfg.game.anchor=j;cfg.game.rows=1+j%2;cfg.game.offsetY=19;
   refresh();state(TRUE);

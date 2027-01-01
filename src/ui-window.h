@@ -1,6 +1,6 @@
 static int groupPage(int page){
  if(page==PG_FONTS||page==PG_COLOR)return PG_LOOK;
- if(page==PG_PLOTS)return PG_METERS;
+ if(page==PG_PLOTS||page==PG_ALERTS)return PG_METERS;
  return page;
 }
 static void navigation(void){
@@ -36,9 +36,14 @@ static void subpages(const int *order,const WCHAR **text,int n){
 static void headings(void){
  int page=groupPage(ui.page),y=PREVIEW_HEIGHT+14;
  if(page==PG_METERS){
-  const int order[]={PG_METERS,PG_PLOTS};
-  const WCHAR *names[]={L"Состав строки",L"Графики"};
-  subpages(order,names,2);
+  const int order[]={PG_METERS,PG_PLOTS,PG_ALERTS};
+  const WCHAR *names[]={L"Состав строки",L"Графики",L"Оповещения"};
+  subpages(order,names,3);
+  if(ui.page==PG_ALERTS){
+   txt(U_SMALL,UI_X+444,y,UI_R-UI_X-681,38,UI_SUB,alertLimitTab()?L"Пример одного условия":L"Примеры трёх уровней",DT_LEFT);
+   button(A_AL_TEST,UI_R-219,y,219,38,alertDemoUntil?L"Скрыть пример":L"Проверить на экране",!!alertDemoUntil);
+   return;
+  }
  }else if(page==PG_LOOK){
   const int order[]={PG_LOOK,PG_FONTS,PG_COLOR};
   const WCHAR *names[]={L"Общее",L"Шрифты",L"Цвета"};
@@ -65,7 +70,7 @@ static void headings(void){
   else wsprintfW(note,L"Образец   %d × %d пкс   ·   масштаб %d%%",ui.preview.w,ui.preview.h,(ui.zoom+5)/10);
   txt(U_SMALL,right-395,y,395,38,UI_SUB,note,DT_RIGHT);
  }else if(page==PG_LOOK||page==PG_METERS){
-  int x=UI_X+(page==PG_LOOK?438:298);
+  int x=UI_X+438;
   txt(U_SMALL,x,y,right-x,38,UI_SUB,L"Общие для панели и игры",DT_LEFT);
  }
 }
@@ -85,7 +90,7 @@ static void footer(void){
   button(A_UNDO,x,UI_BOTTOM+13,202,39,L"Отменить примерку",FALSE);
   x+=218;
  }
- PCWSTR status=ui.notice[0]?ui.notice:traySample?L"Образец на панели виден 10 секунд. Esc вернёт текущие данные.":
+ PCWSTR status=ui.notice[0]?ui.notice:alertDemoUntil?L"На экране пример на 6 секунд. Нажмите Esc, чтобы скрыть.":traySample?L"Образец на панели виден 10 секунд. Esc вернёт текущие данные.":
   ui.sampleWindow?L"Образец на экране в масштабе 1:1. Нажмите Esc, чтобы скрыть.":ui.trying?L"После сохранения прежний вид останется в истории.":
   startupEdit()>0?L"При сохранении TinyTray настроит запуск с правами администратора.":
   startupEdit()<0?L"Нажмите «Сохранить», чтобы отключить автозапуск.":
@@ -108,11 +113,12 @@ static void drawSettingsPart(BOOL previewOnly){
  SetMapMode(ui.dc,MM_ANISOTROPIC);SetWindowExtEx(ui.dc,UI_W,UI_H,NULL);SetViewportExtEx(ui.dc,w,h,NULL);
  if(previewOnly){
   if(ui.page==PG_ICONS)drawIconValues();
-  else if(ui.page!=PG_PROFILES)drawPreview();
+  else if(ui.page!=PG_PROFILES&&ui.page!=PG_ALERTS)drawPreview();
  }else{
   ui.count=0;box(0,0,UI_W,UI_H,0,UI_BG);
   navigation();
-  if(ui.page!=PG_PROFILES&&ui.page!=PG_ICONS){drawPreview();headings();}
+  if(ui.page==PG_ALERTS){drawAlertExamples();headings();}
+  else if(ui.page!=PG_PROFILES&&ui.page!=PG_ICONS){drawPreview();headings();}
   else{ui.sampleValid=FALSE;ui.tray=slot();ui.baseTray=slotAt(0,0);ui.bounds=previewBounds();}
   switch(ui.page){
    case PG_METERS:pageMeters();break;
@@ -120,6 +126,7 @@ static void drawSettingsPart(BOOL previewOnly){
    case PG_LOOK:pageLook();break;
    case PG_COLOR:pageColor();break;
    case PG_PLOTS:pagePlots();break;
+   case PG_ALERTS:pageAlerts();break;
    case PG_PLACE:pagePlace();break;
    case PG_INPUT:pageInput();break;
    case PG_PROFILES:pageProfiles();break;

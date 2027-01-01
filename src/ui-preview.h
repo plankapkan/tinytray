@@ -53,6 +53,11 @@ static BOOL sameGeometry(RECT bounds,Slot tray,Slot base){
 }
 static void syncPreviewBounds(void){
  if(!settings||IsIconic(settings))return;
+ if(ui.page==PG_ALERTS){
+  RECT screen=alertScreen();Slot area=alertSlot(screen.right-screen.left);
+  if(!EqualRect(&ui.bounds,&screen)||memcmp(&ui.tray,&area,sizeof area))invalidateUI();
+  return;
+ }
  if(!sameGeometry(previewBounds(),slot(),slotAt(0,0)))invalidateUI();
 }
 static void prepareStrip(const Metrics *m,Surface *s){

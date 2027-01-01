@@ -13,7 +13,8 @@ static BOOL readHistory(void){
  DWORD size=n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)?V7_SIZE:
             n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V8_SIZE)?V8_SIZE:
             n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V9_SIZE)?V9_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V10_SIZE)?V10_SIZE:0;
+            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V10_SIZE)?V10_SIZE:
+            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V11_SIZE)?V11_SIZE:0;
  if(rc==ERROR_SUCCESS&&size&&
     h.count>=0&&h.count<=HISTORY_COUNT){
   StyleHistory expanded={.count=h.count};
@@ -62,7 +63,7 @@ static Config styleConfig(int index){
  Config c=preset(index);
  const Config *base=&cfg;
  // Styles do not change the shortcut, monitor placement or data source.
- c.game=base->game;c.tray=base->tray;
+ c.game=base->game;c.tray=base->tray;c.alerts=base->alerts;
  c.side=base->side;c.dx=base->dx;c.dy=base->dy;c.lines=base->lines;c.limit=base->limit;
  c.period=base->period;c.quality=base->quality;c.selection=base->selection;
  lstrcpynW(c.application,base->application,COUNT(c.application));

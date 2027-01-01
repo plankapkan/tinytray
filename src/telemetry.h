@@ -12,12 +12,16 @@ enum {
  S_GPU_ALL=S_GPU|S_GPU_TEMP|S_VRAM
 };
 static unsigned sensorMask;
-static unsigned iconSensors(const Config *c){
+static unsigned metricSensors(unsigned chosen){
  static const unsigned masks[TI_COUNT]={S_TEMP,S_GPU_TEMP,S_CPU,S_GPU,S_RAM,S_VRAM,
                                         S_CPU|S_CORES,S_CLOCK,0,0};
- unsigned bits=0,chosen=selectedIcons(c);
+ unsigned bits=0;
+ for(int i=0;chosen&&i<TI_COUNT;i++)if(chosen&TI_BIT(i))bits|=masks[i];
+ return bits;
+}
+static unsigned iconSensors(const Config *c){
+ unsigned chosen=selectedIcons(c),bits=metricSensors(chosen);
  for(int i=0;chosen&&i<TI_COUNT;i++)if(chosen&TI_BIT(i)){
-  bits|=masks[i];
   int mode=c->tray.style[i].mode;
   if(mode==TINT_CPU)bits|=S_TEMP;
   if(mode==TINT_GPU)bits|=S_GPU_TEMP;
@@ -43,8 +47,18 @@ static unsigned stripSensors(const Config *c){
  return bits;
 }
 static unsigned wantedSensors(const Config *c){
- unsigned bits=iconSensors(c);
+ unsigned bits=iconSensors(c)|metricSensors(popupMetrics(&c->alerts));
  if(stripNeeded(c))bits|=stripSensors(c);
+ else if(activeAlertBits()){
+  unsigned extra=stripSensors(c);
+  if(c->alerts.onlyBlocks){
+   unsigned groups=alertGroups(activeAlertBits());
+   if(!(groups&(1u<<BLOCK_CPU)))extra&=~S_CPU_ALL;
+   if(!(groups&(1u<<BLOCK_GPU)))extra&=~S_GPU_ALL;
+   if(!(groups&(1u<<BLOCK_RAM)))extra&=~S_RAM;
+  }
+  bits|=extra;
+ }
  // The number picker shows live values even for metrics hidden in the strip.
  if(iconPickerVisible())bits|=S_CPU|S_CORES|S_CLOCK|S_TEMP|S_GPU_ALL|S_RAM;
  return bits;
@@ -54,10 +68,12 @@ static void updateLoads(BOOL newSample){
  if(!cfg.plots[PLOT_GPU].enabled&&!cfg.plots[PLOT_RAM].enabled&&
     !data.loads[PLOT_GPU].count&&!data.loads[PLOT_RAM].count)return;
  BOOL visible=stripNeeded(&cfg);
+ unsigned groups=alertGroups(activeAlertBits());
  DWORD second=(DWORD)(GetTickCount64()/1000);
  for(int i=0;i<LOAD_PLOTS;i++){
   LoadHistory *s=&data.loads[i];
-  if(!visible||!loadPlotEnabled(&cfg,i)){s->count=s->next=0;continue;}
+  BOOL active=visible||(groups&&(!cfg.alerts.onlyBlocks||(groups&(1u<<(BLOCK_GPU+i)))));
+  if(!active||!loadPlotEnabled(&cfg,i)){s->count=s->next=0;continue;}
   if(newSample||!s->count){
    int value=i==PLOT_GPU?data.gpu:data.ramTotal?data.ramPct:-1;
    pushLoad(s,second,value);
@@ -95,11 +111,12 @@ static double reading(PDH_HCOUNTER c,double fallback){
  return fallback;
 }
 static ULONGLONG idleTicks,lastTicks;
+static BOOL cpuSampleValid,peakSampleValid;
 static void closeCounters(void){
  if(query)PdhCloseQuery(query);
  query=NULL;perf=utility=thermal=NULL;coreCount=0;thermalTried=FALSE;
  ZeroMemory(cores,sizeof cores);ZeroMemory(clocks,sizeof clocks);
- idleTicks=lastTicks=0;
+ idleTicks=lastTicks=0;cpuSampleValid=peakSampleValid=FALSE;
 }
 static void addThermal(void){
  if(!query||thermalTried)return;
@@ -165,11 +182,11 @@ static ULONGLONG ft(FILETIME t){return ((ULONGLONG)t.dwHighDateTime<<32)|t.dwLow
 static int gib10(ULONGLONG bytes){return (int)((bytes*10+(1ull<<29))>>30);}
 static void sample(void){
  configureSensors(wantedSensors(&cfg));
- int load=0;
+ int load=-1;cpuSampleValid=peakSampleValid=FALSE;
  FILETIME i,k,u;
  if((sensorMask&S_CPU)&&GetSystemTimes(&i,&k,&u)){
   ULONGLONG total=ft(k)+ft(u),dt=total-lastTicks,di=ft(i)-idleTicks;
-  if(lastTicks&&dt>di)load=(int)(((dt-di)*100+dt/2)/dt);
+  if(lastTicks&&dt&&dt>=di)load=(int)(((dt-di)*100+dt/2)/dt);
   lastTicks=total;idleTicks=ft(i);
  }
  if(query&&(utility||perf||thermal||coreCount))PdhCollectQueryData(query);
@@ -183,10 +200,14 @@ static void sample(void){
   double ratio=reading(perf,0);
   if(ratio>0 && ratio<300)avg=(int)(maxClock*ratio/1000+0.5);
  }
- data.cpu=(int)(reading(utility,load)+0.5);data.peak=data.cpu;
+ double cpuValue=reading(utility,load);
+ cpuSampleValid=cpuValue>=0;
+ data.cpu=cpuSampleValid?(int)(cpuValue+0.5):0;data.peak=data.cpu;
  data.clock=data.fastest=avg;data.num=(sensorMask&S_CORES)?coreCount:0;
  for(int n=0;n<coreCount;n++){
-  int use=(int)(reading(cores[n],0)+0.5);data.cores[n]=use;
+  double core=reading(cores[n],-1);
+  if(core>=0)peakSampleValid=TRUE;
+  int use=core>=0?(int)(core+0.5):0;data.cores[n]=use;
   if(use>data.peak)data.peak=use;
   double ratio=reading(clocks[n],0);
   if(maxClock && ratio>0 && ratio<300){
@@ -203,7 +224,7 @@ static void sample(void){
  // NV_GPU_DYNAMIC_PSTATES_INFO_EX v1, NV_GPU_THERMAL_SETTINGS v2, NV_DISPLAY_DRIVER_MEMORY_INFO v2.
  unsigned a[18]={sizeof a|1<<16},t[17]={sizeof t|2<<16},m[6]={sizeof m|2<<16};
  data.gpu=data.gpuTemp=data.vram=-1;
- if((sensorMask&S_GPU) && dev && utilNv && !utilNv(dev,a) && (a[2]&1))data.gpu=a[3];
+ if((sensorMask&S_GPU) && dev && utilNv && !utilNv(dev,a) && (a[2]&1)&&a[3]<=100)data.gpu=a[3];
  if((sensorMask&S_GPU_TEMP) && dev && tempNv && !tempNv(dev,0,t) && t[1])data.gpuTemp=t[5];
  if((sensorMask&S_VRAM) && dev && memNv && !memNv(dev,m) && m[5]<=m[2]){
   data.vram=gib10((ULONGLONG)(m[2]-m[5])*1024);

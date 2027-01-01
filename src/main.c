@@ -16,6 +16,7 @@
 #define TIMER_SENSORS 1
 #define TIMER_ATTACH 3
 #define TIMER_LOGIN 5
+#define TIMER_ALERT 6
 
 static HINSTANCE instance;
 static HWND host,bar,panel,settings;
@@ -28,6 +29,7 @@ static int timerStep,sensorElapsed,frameElapsed;
 static BOOL trackFrames,panelRequested;
 static Config committed;
 static BOOL wantPanel(void){return cfg.tray.panel||traySample;}
+static U64 alertUntil,alertDemoUntil;
 static BOOL stripNeeded(const Config *c){
  return c->tray.panel||traySample||(gameWindow&&c->game.enabled)||(settings&&!IsIconic(settings));
 }
@@ -72,7 +74,7 @@ static void attach(void){
  if(tid)barHook=SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE,NULL,moved,0,tid,WINEVENT_OUTOFCONTEXT);
 }
 typedef struct {int left,right,height,alignRight;} Slot;
-static Slot trayLayout(int span,int height,int start,int iconsEnd,int tray,int limit,int dx){
+static Slot trayLayoutSide(int span,int height,int start,int iconsEnd,int tray,int limit,int dx,int side){
  int first=start>=0&&start<span?start:span*38/100;
  int last=iconsEnd>first&&iconsEnd<=span?iconsEnd:first+height;
  if(first>=span/5)last=max(last,span-first);
@@ -80,7 +82,7 @@ static Slot trayLayout(int span,int height,int start,int iconsEnd,int tray,int l
  int rightEnd=tray>0&&tray<=span?tray-6:span-min(278,span/4);
  int leftRoom=leftEnd-10,rightRoom=rightEnd-rightStart;
  // A left-aligned Start can leave no room at all on the requested side.
- BOOL right=cfg.side?(rightRoom>=96||rightRoom>=leftRoom):(leftRoom<96&&rightRoom>leftRoom);
+ BOOL right=side?(rightRoom>=96||rightRoom>=leftRoom):(leftRoom<96&&rightRoom>leftRoom);
  if(right){
   int end=bound(rightEnd+dx,min(rightEnd,rightStart+96),rightEnd);
   return (Slot){limit?max(rightStart,end-limit):rightStart,end,max(0,height-2),TRUE};
@@ -89,19 +91,23 @@ static Slot trayLayout(int span,int height,int start,int iconsEnd,int tray,int l
  if(limit)leftEnd=min(leftEnd,begin+limit);
  return (Slot){begin,leftEnd,max(0,height-2),FALSE};
 }
+static Slot trayLayout(int span,int height,int start,int iconsEnd,int tray,int limit,int dx){
+ return trayLayoutSide(span,height,start,iconsEnd,tray,limit,dx,cfg.side);
+}
 static int barEdge(PCWSTR name,int origin,BOOL end){
  HWND item=bar?FindWindowExW(bar,NULL,name,NULL):NULL;
  RECT r;
  if(!item||!GetWindowRect(item,&r)||r.right<=r.left)return -1;
  return (end?r.right:r.left)-origin;
 }
-static Slot slotAt(int limit,int dx){
+static Slot slotAtSide(int limit,int dx,int side){
  RECT r;
  if(!bar||!GetWindowRect(bar,&r))
   r=(RECT){0,0,GetSystemMetrics(SM_CXSCREEN),MulDiv(48,GetDpiForSystem(),96)};
- return trayLayout(r.right-r.left,r.bottom-r.top,barEdge(L"Start",r.left,FALSE),
-   barEdge(L"ReBarWindow32",r.left,TRUE),barEdge(L"TrayNotifyWnd",r.left,FALSE),limit,dx);
+ return trayLayoutSide(r.right-r.left,r.bottom-r.top,barEdge(L"Start",r.left,FALSE),
+   barEdge(L"ReBarWindow32",r.left,TRUE),barEdge(L"TrayNotifyWnd",r.left,FALSE),limit,dx,side);
 }
+static Slot slotAt(int limit,int dx){return slotAtSide(limit,dx,cfg.side);}
 static Slot currentSlot(int limit){return slotAt(limit,cfg.dx);}
 static Slot slot(void){return currentSlot(cfg.limit);}
 static BOOL prepare(const Metrics *m,Surface *s,Slot area){
@@ -118,10 +124,12 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  return TRUE;
 }
 #include "tray-icons.h"
+#include "spikes.h"
 #include "overlay.h"
 static POINT trayPoint(Slot area,int w,int h){
  return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
 }
+#include "alert-window.h"
 // Publish diagnostics like the existing temperature status. No logfile,
 // network, or game access is needed to verify the currently displayed FPS.
 static void frameStatus(void){
@@ -138,16 +146,24 @@ static void frameStatus(void){
  }
 }
 static void refresh(void){
+ checkSpikeConfig();
+ if(alertUntil||alertDemoUntil||spikes.timerAt)expireSpikes(GetTickCount64());
  if(host&&panelRequested!=wantPanel())attach();
  if(settings)syncPreviewBounds();
  BOOL hardwareBefore=sensorMask!=0;
  if(sensorMask!=wantedSensors(&cfg)){
-  refreshSensors();sensorStatus();
+  // Enabling extra counters on demand can reset the PDH rate query.
+  // Keep the real CPU sample that caused this alert for the first paint.
+  int cpu=data.cpu,peak=data.peak;
+  refreshSensors();
+  if(!cpuSampleValid&&(activeAlertBits()&TI_BIT(TI_CPU)))data.cpu=cpu;
+  if(!peakSampleValid&&(activeAlertBits()&TI_BIT(TI_PEAK)))data.peak=peak;
+  sensorStatus();
   if(settings)updateSettings();
  }
  updateLoads(FALSE);
  if(trackFrames!=framesWanted()||hardwareBefore!=(sensorMask!=0)||(!settings&&!trackFrames&&session))syncTimers();
- updateTrayIcons();
+ updateTrayIcons();syncAlertView();
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
  frameStatus();
  if(!panel)return;
@@ -160,6 +176,7 @@ static void refresh(void){
  Metrics model;if(traySample)model=example(FALSE);
  if(!prepare(traySample?&model:&data,&picture,area)){ShowWindow(panel,SW_HIDE);return;}
  POINT pt=trayPoint(area,picture.w,picture.h);
+ if(alertOverlaps((POINT){r.left+pt.x,r.top+pt.y},picture.w,picture.h)){ShowWindow(panel,SW_HIDE);return;}
  SetWindowPos(panel,HWND_TOP,pt.x,pt.y,picture.w,picture.h,SWP_NOACTIVATE);
  POINT src={0};
  SIZE size={picture.w,picture.h};
@@ -192,19 +209,24 @@ static void syncTimers(void){
  }
 }
 static BOOL tick(void){
- BOOL changed=FALSE;
+ BOOL changed=FALSE,hardware=FALSE,framesReady=FALSE;
  sensorElapsed+=timerStep;
  if(sensorElapsed>=periods[cfg.period]){
   sensorElapsed=0;
-  if(sensorMask){sample();sensorStatus();changed=TRUE;}
+  if(sensorMask){sample();sensorStatus();hardware=changed=TRUE;}
  }
  if(trackFrames){
   frameElapsed+=timerStep;
   if(frameElapsed>=1000){
    BOOL hadTarget=target!=0;
-   frameElapsed=0;frames();
+   frameElapsed=0;frames();framesReady=TRUE;
    if(hadTarget||target)changed=TRUE;
   }
+ }
+ if((hardware||framesReady)&&(cfg.alerts.highlight||cfg.alerts.popup||cfg.alerts.sustain)){
+  U64 now=GetTickCount64();
+  sampleSpikes(hardware,framesReady,now);
+  if(expireSpikes(now))changed=TRUE;
  }
  return changed;
 }
@@ -370,18 +392,28 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_SETTINGCHANGE:case WM_DPICHANGED:postRefresh();return 0;
  case WM_TIMER:
   if(h!=host)break;
+  if(w==TIMER_ALERT){
+   KillTimer(host,TIMER_ALERT);spikes.timerAt=0;
+   if(expireSpikes(GetTickCount64())){if(settings)updateSettings();postRefresh();}
+   return 0;
+  }
   if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
   if(w==TIMER_LOGIN){retryLogin();return 0;}
   if(w==TIMER_ATTACH)attach();
   else if(w==TIMER_SENSORS&&!tick())return 0;
   if(settings)updateSettings();postRefresh();return 0;
+ case WM_POWERBROADCAST:
+  if(h==host&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC)){
+   resetSpikes();endAlertDemo();closeAlertView();postRefresh();
+  }
+  return TRUE;
  case WM_ENDSESSION:if(w)stopTrace();return 0;
  case WM_DESTROY:
   if(h!=host){
    if(panel==h)panel=NULL;
    if(host&&panelRequested)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
   }
-  shutdownOverlay();
+  closeAlertView();shutdownOverlay();
   if(barHook)UnhookWinEvent(barHook);
   if(settings)DestroyWindow(settings);
   removeTrayIcons();

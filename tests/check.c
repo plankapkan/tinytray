@@ -7,7 +7,7 @@
 // Use genuine HICONs but keep all notification changes off the user's desktop.
 static BOOL WINAPI recordNotification(DWORD op,PNOTIFYICONDATAW entry);
 #define Shell_NotifyIconW recordNotification
-typedef struct {DWORD n;BYTE bytes[8192];} TestValue;
+typedef struct {DWORD n;BYTE bytes[12288];} TestValue;
 static TestValue testProfile,testHistory;
 static int registryWrites;
 static BOOL denyHistory,denyProfile;
@@ -48,11 +48,13 @@ static void bmp(Surface *s,const WCHAR *name){
  if(f!=INVALID_HANDLE_VALUE&&!CloseHandle(f))ok=FALSE;
  if(!ok){fwprintf(stderr,L"Cannot write preview %ls\n",name);exit(32);}
 }
+_Static_assert(sizeof(StyleHistory)<=sizeof testHistory.bytes,"history fixture capacity");
 #include "validate.h"
 #include "icons.h"
 #include "startup.h"
 #include "frames.h"
 #include "plots.h"
+#include "alerts.h"
 int wmain(int argc,WCHAR **argv){
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
@@ -85,6 +87,6 @@ int wmain(int argc,WCHAR **argv){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();validate();
+ data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();testAlerts();validate();
  closeSensors();testLoginReadiness();DestroyIcon(icon);return 0;
 }

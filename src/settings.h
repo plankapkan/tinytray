@@ -6,6 +6,7 @@
 static void showPage(int page);
 static void endTraySample(void);
 #include "ui-icons.h"
+#include "ui-alerts.h"
 #include "ui-window.h"
 static BOOL iconPickerVisible(void){return settings&&ui.page==PG_ICONS&&!IsIconic(settings);}
 #define TIMER_TRAY_SAMPLE 20
@@ -141,6 +142,8 @@ static void saveSettings(void){
  }
 }
 static void showPage(int page){
+ if(page!=PG_ALERTS)endAlertDemo();
+ ui.alertCache=FALSE;
  if(page!=PG_GAME)closeSample();
  if(page!=PG_PLACE)endTraySample();
  ui.page=page;ui.wheel=ui.wheelTarget=0;
@@ -157,6 +160,7 @@ static void act(int id){
  else if(id==A_PREVIEW||id==A_PREVIEW_GAME)ui.previewTarget=id==A_PREVIEW_GAME?2:1;
  else if(id>=A_SECTION&&id<A_SECTION+PG_COUNT)showPage(id-A_SECTION);
  else if(id==A_GO_INPUT){showPage(PG_INPUT);ui.focus=A_TAB+PG_INPUT;}
+ else if(id>=A_AL_COLOR&&id<A_AL_EDIT+TI_COUNT)alertAction(id);
  else if(id>=A_FAMILY&&id<A_FAMILY+VISIBLE_FACES)selectFace(ui.fontTop+id-A_FAMILY,FALSE);
  else if(id>=A_SCOPE&&id<A_SCOPE+3){ui.fontScope=id-A_SCOPE;selectCurrentFace();}
  else if(id>=A_TITLEWT&&id<A_TITLEWT+4){cfg.titleWeight=weights[id-A_TITLEWT];cfg.show[O_BOLD]=cfg.titleWeight>=600;}
@@ -254,6 +258,15 @@ static void previewSlider(int id){
 static void changeSlider(Hit a,int value){
  IconStyle *style=&cfg.tray.style[ui.iconIndex];
  value=bound(value,a.lo,a.hi);
+ if(a.id>=A_AL_STEP&&a.id<A_AL_STEP+3){
+  int k=a.id-A_AL_STEP;
+  int *steps=cfg.alerts.steps[ui.alertIndex];
+  value=bound(value,k?steps[k-1]+1:a.lo,k<2?steps[k+1]-1:a.hi);
+ }
+ if(a.id==A_AL_LIMIT){
+  int i=ui.alertIndex;
+  cfg.alerts.margin[i]=min(cfg.alerts.margin[i],maxAlertMargin(i,value));
+ }
  if(a.id==A_WARM)value=min(value,style->hot-1);
  if(a.id==A_HOT)value=max(value,style->warm+1);
  if(*a.slider==value)return;
@@ -285,7 +298,7 @@ static BOOL uiKey(MSG *m){
   }
  }
  if(m->wParam==VK_ESCAPE){
-  if(ui.sampleWindow||traySample){endTraySample();closeSample();invalidateUI();}
+  if(ui.sampleWindow||traySample||alertDemoUntil){endAlertDemo();endTraySample();closeSample();invalidateUI();}
   else if(ui.trying)act(A_UNDO);
   else cancelSettings();
   return TRUE;
@@ -320,7 +333,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(w==TIMER_TRAY_SAMPLE){KillTimer(h,TIMER_TRAY_SAMPLE);endTraySample();return 0;}
   break;
  case WM_SIZE:
-  if(w==SIZE_MINIMIZED){endTraySample();closeSample();}
+  if(w==SIZE_MINIMIZED){endAlertDemo();endTraySample();closeSample();}
   postRefresh();break;
  case WM_PAINT:{
   PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
@@ -376,13 +389,14 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  }
  case WM_CAPTURECHANGED:ui.drag=(Hit){0};ui.pressed=0;invalidateUI();return 0;
  case WM_KILLFOCUS:
+  if(alertDemoUntil){endAlertDemo();invalidateUI();}
   if(ui.sampleWindow){closeSample();invalidateUI();}
   if(ui.recording){ui.recording=FALSE;ui.notice[0]=0;invalidateUI();}
   break;
  case WM_CLOSE:cancelSettings();return 0;
  case WM_DESTROY:
   for(int i=0;i<U_FONTS;i++)DeleteObject(ui.fonts[i]);
-  traySample=FALSE;freeFamilies();dropPreviews();
+  endAlertDemo();traySample=FALSE;freeFamilies();dropPreviews();
   settings=NULL;if(host)postRefresh();return 0;
  }
  return DefWindowProcW(h,msg,w,l);
@@ -399,7 +413,7 @@ static void openSettings(void){
  if(settings){ShowWindow(settings,SW_RESTORE);SetForegroundWindow(settings);return;}
  RECT r;SystemParametersInfoW(SPI_GETWORKAREA,0,&r,0);
  int maxScale=min((r.right-r.left-36)*100/UI_MIN_W,(r.bottom-r.top-66)*100/UI_H);
- ZeroMemory(&ui,sizeof ui);ui.scale=bound(MulDiv(GetDpiForSystem(),100,96),60,max(60,maxScale));
+ ZeroMemory(&ui,sizeof ui);ui.alertIndex=TI_CPU;ui.scale=bound(MulDiv(GetDpiForSystem(),100,96),60,max(60,maxScale));
  // On large displays the reference strip can usually be shown at 1:1.
  ui.width=windowWidth(r.right-r.left,ui.scale);
  ui.before=cfg;ui.manualWidth=cfg.limit;
@@ -423,7 +437,7 @@ static void openGameSettings(void){
 static void updateSettings(void){
  if(!settings||IsIconic(settings))return;
  if(ui.page==PG_INPUT){invalidateUI();return;}
- if(ui.page==PG_PROFILES)return;
+ if(ui.page==PG_PROFILES||ui.page==PG_ALERTS)return;
  if(ui.page==PG_ICONS){
   int i=ui.iconIndex;
   int mode=cfg.tray.style[i].mode;

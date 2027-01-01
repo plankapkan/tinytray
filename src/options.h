@@ -85,6 +85,7 @@ typedef struct {
  int enabled,style,scale,seconds,width,height,tint;
  COLORREF color;
 } LoadPlot;
+#include "alert-options.h"
 typedef struct {
  DWORD version;
  int enabled[BLOCKS], order[BLOCKS], show[OPTIONS];
@@ -99,6 +100,7 @@ typedef struct {
  GameOptions game;
  TrayOptions tray;
  LoadPlot plots[LOAD_PLOTS];
+ AlertOptions alerts;
 } Config;
 static unsigned selectedIcons(const Config *c){return c->tray.enabled?c->tray.selected:0;}
 
@@ -111,7 +113,9 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x5454000bu
+#define CONFIG_VERSION 0x5454000cu
+#define V11_SIZE offsetof(Config,alerts)
+_Static_assert(V11_SIZE==1548,"v11 profile compatibility");
 #define V10_SIZE offsetof(Config,plots)
 _Static_assert(V10_SIZE==1484,"v10 profile compatibility");
 #define V9_SIZE offsetof(Config,tray.markWeight)
@@ -156,7 +160,7 @@ static Config preset(int type){
   c.show[O_FPS]=c.show[O_CPU]=c.show[O_GPU]=c.show[O_MEMPERCENT]=1;
   c.show[O_LABEL]=c.show[O_SEP]=c.show[O_BOLD]=1;
  }
- c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();defaultPlots(&c);
+ c.game=gameDefaults(c.fontSize);c.tray=trayDefaults();defaultPlots(&c);c.alerts=alertDefaults();
  return c;
 }
 static BOOL valid(const Config *p){
@@ -167,7 +171,7 @@ static BOOL valid(const Config *p){
   if((unsigned)p->order[j]>=BLOCKS || (unsigned)p->enabled[j]>1)return FALSE;
   seen|=1u<<p->order[j];
  }
- if(seen!=15)return FALSE;
+ if(seen!=15||!validAlerts(&p->alerts))return FALSE;
  if((unsigned)p->tray.panel>1||(unsigned)p->tray.enabled>1||(unsigned)p->tray.appIcon>1||
     (p->tray.compactTemps&~TI_TEMPS)||(p->tray.selected|p->tray.units)>=TI_BIT(TI_COUNT)||(p->tray.enabled&&!p->tray.selected))return FALSE;
  const NumberFont *font=&p->tray.font;
@@ -224,7 +228,10 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
   c->version=CONFIG_VERSION;
  }else if(n==V10_SIZE&&c->version==0x5454000au){
   c->version=CONFIG_VERSION;
+ }else if(n==V11_SIZE&&c->version==0x5454000bu){
+  c->version=CONFIG_VERSION;
  }else if(n!=sizeof(*c))return FALSE;
+ if(n<=V11_SIZE)c->alerts=alertDefaults();
  if(n<=V10_SIZE)defaultPlots(c);
  if(n==V5_SIZE||n==V6_SIZE)c->game=gameDefaults(c->fontSize);
  if(n<=V7_SIZE)c->tray=trayDefaults();
@@ -275,6 +282,7 @@ typedef struct {
  WCHAR tech[12];
  int values[180], lows[180];
  LoadHistory loads[LOAD_PLOTS];
+ BYTE level[TI_COUNT];
 } Metrics;
 static Metrics data;
 static WCHAR tempSource[128];

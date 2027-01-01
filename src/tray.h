@@ -1,6 +1,6 @@
 // Notification icon and the taskbar strip share one native context menu.
 enum { MENU_VISIBILITY=3, MENU_FPS, MENU_ETW, MENU_EXIT, MENU_SETTINGS,
-       MENU_RYZEN=9, MENU_GAME, MENU_STOP_GAME, MENU_ICONS, MENU_STARTUP };
+       MENU_RYZEN=9, MENU_GAME, MENU_STOP_GAME, MENU_ICONS, MENU_STARTUP, MENU_ALERTS };
 static BOOL editingBlocked(void){
  return settings&&(ui.modal||!IsWindowEnabled(settings));
 }
@@ -12,6 +12,9 @@ static void trayCommand(int id){
  }
  if(id==MENU_SETTINGS){openSettings();return;}
  if(id==MENU_ICONS){openIconSettings(-1);return;}
+ if(id==MENU_ALERTS){
+  openSettings();if(settings){showPage(PG_ALERTS);invalidateUI();}return;
+ }
  if(id==MENU_STARTUP){
   openSettings();
   if(settings){showPage(PG_INPUT);ui.focus=FAILED(ui.startupStatus)?A_STARTUP_RETRY:A_STARTUP;ui.keyboard=TRUE;invalidateUI();}
@@ -65,6 +68,7 @@ static void showMenu(void){
  AppendMenuW(m,edit,MENU_GAME,item);
  if(gameWindow)AppendMenuW(m,0,MENU_STOP_GAME,L"Выключить оверлей в игре");
  AppendMenuW(m,edit,MENU_ICONS,L"Значки в трее…");
+ AppendMenuW(m,edit,MENU_ALERTS,L"Оповещения…");
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
  AppendMenuW(m,edit,MENU_VISIBILITY,cfg.tray.panel?L"Скрыть строку":L"Показать строку");
  AppendMenuW(m,MF_SEPARATOR,0,NULL);
