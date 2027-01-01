@@ -38,13 +38,13 @@ static void plotPicker(int x,int y,int w){
  for(int k=0;k<BLOCKS;k++){
   int id=cfg.order[k],top=y+40+k*72,key=A_PLOT_ENABLE+id;
   BOOL selected=id==ui.selected;
-  outline(x,top,w,62,9,selected?UI_LIME:UI_EDGE,selected?RGB(36,51,50):isHot(A_PICK+id)?UI_LIFT:UI_CARD);
+  outline(x,top,w,62,9,selected?UI_ACCENT:UI_EDGE,selected?UI_SELECTED:isHot(A_PICK+id)?UI_LIFT:UI_CARD);
   box(x+16,top+14,4,34,2,cfg.color[FPS_COLOR+id]);
   lineText(U_MED,x+34,top+8,w-250,cfg.color[FPS_COLOR+id],groups[id]);
   lineText(U_SMALL,x+34,top+30,w-250,UI_SUB,labels[id]);
   plotSample(id,&model,x+w-204,top+12,120,38);
   hit(A_PICK+id,x,top,w-64,62);
-  sw(key,x+w-53,top+21,plotShown(id));hit(key,x+w-64,top,64,62);
+  sw(key,x+w-57,top+21,plotShown(id));hit(key,x+w-64,top,64,62);
  }
  hint(x,y+342,w,55,!plotGroupShown(ui.selected)?
       L"Блок скрыт. Если включить график, в строке также появятся выбранные показатели блока.":
@@ -67,7 +67,7 @@ static void loadEditor(int i,int x,int y,int w){
  slider(A_PLOT_HEIGHT,x,y+271,w,L"Высота графика",&plot->height,8,36,L" пкс");
  if(isHot(A_PLOT_SCALE))box(x-7,y+331,w+14,41,6,UI_LIFT);
  txt(U_TEXT,x,y+330,w-50,43,UI_FG,L"Подписи шкалы от 0 до 100%",DT_LEFT);
- sw(A_PLOT_SCALE,x+w-36,y+341,plot->scale);hit(A_PLOT_SCALE,x-7,y+330,w+14,43);
+ sw(A_PLOT_SCALE,x+w-40,y+341,plot->scale);hit(A_PLOT_SCALE,x-7,y+330,w+14,43);
 }
 static void pagePlots(void){
  int x=UI_SECOND,y=UI_Y,w=UI_COL;

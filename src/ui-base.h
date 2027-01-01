@@ -14,18 +14,20 @@
 #define ROW_H 49
 #define PREVIEW_HEIGHT (ROW_TOP+ROW_H*3+13)
 #define HISTORY_COUNT 5
-#define UI_LIME RGB(148,228,195)
-#define UI_FG RGB(236,239,244)
-#define UI_SUB RGB(160,172,189)
-#define UI_LOW RGB(134,148,166)
-#define UI_BG RGB(22,25,31)
-#define UI_CARD RGB(32,37,45)
-#define UI_EDGE RGB(53,61,73)
-#define UI_ACCENT RGB(43,66,61)
-#define UI_LIFT RGB(53,62,74)
-#define UI_HOVER RGB(62,73,88)
-#define UI_PANEL RGB(28,32,39)
-#define UI_DARK RGB(15,18,24)
+// Windows 11 dark settings palette. Meter and icon colors belong to the profile.
+#define UI_BG RGB(32,32,32)
+#define UI_CARD RGB(43,43,43)
+#define UI_SELECTED RGB(50,50,50)
+#define UI_LIFT RGB(52,52,52)
+#define UI_EDGE RGB(59,59,59)
+#define UI_HOVER RGB(63,63,63)
+#define UI_DARK RGB(25,25,25)
+#define UI_FG RGB(255,255,255)
+#define UI_SUB RGB(207,207,207)
+#define UI_LOW RGB(161,161,161)
+#define UI_ACCENT RGB(76,194,255)
+#define UI_ACCENT_HOVER RGB(71,179,235)
+#define UI_INK RGB(0,0,0)
 #define UI_WARN RGB(238,193,118)
 enum { U_TEXT,U_SMALL,U_MED,U_TITLE,U_MONO,U_ICON,U_BIG,U_SM_BOLD,U_FONTS };
 enum { PG_METERS, PG_FONTS, PG_LOOK, PG_COLOR, PG_PLOTS, PG_PLACE, PG_INPUT, PG_PROFILES, PG_GAME, PG_ICONS, PG_ALERTS, PG_COUNT };
@@ -199,43 +201,53 @@ static Hit which(int id){
 }
 static void button(int id,int x,int y,int w,int h,PCWSTR name,BOOL primary){
  BOOL focus=isHot(id);
- COLORREF color=primary?(focus?RGB(177,239,196):UI_LIME):(focus?UI_HOVER:UI_LIFT);
+ COLORREF color=primary?(focus?UI_ACCENT_HOVER:UI_ACCENT):(focus?UI_HOVER:UI_LIFT);
  if(ui.pressed==id)color=blend(color,UI_DARK,20);
- box(x,y,w,h,7,color);
- txt(U_SM_BOLD,x+3,y,w-6,h,primary?UI_DARK:UI_FG,name,DT_CENTER);
+ box(x,y,w,h,5,color);
+ txt(U_SM_BOLD,x+3,y,w-6,h,primary?UI_INK:UI_FG,name,DT_CENTER);
  hit(id,x,y,w,h);
 }
 static void segments(int first,int x,int y,int w,int h,const WCHAR **items,int n,int value){
  box(x,y,w,h,7,UI_DARK);
  for(int i=0;i<n;i++){
   int x1=x+w*i/n,x2=x+w*(i+1)/n;
-  if(i==value||isHot(first+i))box(x1+3,y+3,x2-x1-6,h-6,5,i==value?UI_ACCENT:UI_CARD);
-  txt(U_SM_BOLD,x1+3,y,x2-x1-6,h,i==value?UI_LIME:UI_SUB,items[i],DT_CENTER);
+  if(i==value||isHot(first+i))box(x1+3,y+3,x2-x1-6,h-6,5,i==value?UI_SELECTED:UI_CARD);
+  txt(U_SM_BOLD,x1+3,y,x2-x1-6,h,i==value?UI_ACCENT:UI_SUB,items[i],DT_CENTER);
   hit(first+i,x1,y,x2-x1,h);
  }
 }
+static void selectionRow(int x,int y,int w,int h,BOOL selected,BOOL hot){
+ if(!selected&&!hot)return;
+ box(x,y,w,h,5,selected?UI_SELECTED:UI_CARD);
+ if(selected)box(x,y+(h-16)/2,3,16,2,UI_ACCENT);
+}
 static void sw(int id,int x,int y,BOOL on){
- box(x,y,36,20,10,on?(isHot(id)?RGB(184,242,199):UI_LIME):(isHot(id)?RGB(96,110,128):RGB(75,86,102)));
- box(x+(on?18:3),y+3,14,14,7,on?UI_DARK:UI_FG);
+ BOOL hot=isHot(id);
+ if(on)box(x,y,40,20,10,hot?UI_ACCENT_HOVER:UI_ACCENT);
+ else outline(x,y,40,20,10,hot?UI_SUB:UI_LOW,hot?UI_LIFT:UI_CARD);
+ int r=hot?7:6;
+ box(x+(on?30:10)-r,y+10-r,r*2,r*2,r,on?UI_INK:UI_SUB);
 }
 static void toggle(int idx,int x,int y,int w,int h){
  int id=A_OPTION+idx;
  if(isHot(id))box(x-7,y+1,w+14,h-2,6,UI_LIFT);
  txt(U_TEXT,x,y,w-47,h,UI_FG,optionNames[idx],DT_LEFT);
- sw(id,x+w-36,y+(h-20)/2,cfg.show[idx]);hit(id,x-7,y,w+14,h);
+ sw(id,x+w-40,y+(h-20)/2,cfg.show[idx]);hit(id,x-7,y,w+14,h);
 }
 static void slider(int id,int x,int y,int w,PCWSTR name,int *value,int lo,int hi,PCWSTR unit){
  WCHAR s[80];
  int display=bound((id==A_BG||id==A_GAME_BG)?100-*value:*value,lo,hi);
  wsprintfW(s,L"%d%s",display,unit);
- lineText(U_TEXT,x,y,w-85,UI_FG,name);txt(U_SM_BOLD,x+w-90,y,90,24,UI_LIME,s,DT_RIGHT);
+ lineText(U_TEXT,x,y,w-85,UI_FG,name);txt(U_SM_BOLD,x+w-90,y,90,24,UI_FG,s,DT_RIGHT);
  int pos=x+7+MulDiv(display-lo,w-14,max(1,hi-lo));
- box(x+4,y+35,w-8,4,2,UI_LIFT);box(x+4,y+35,pos-x-3,4,2,UI_LIME);
- box(pos-7,y+30,14,14,7,isHot(id)?UI_FG:UI_LIME);
+ box(x+4,y+35,w-8,4,2,UI_LOW);box(x+4,y+35,pos-x-3,4,2,UI_ACCENT);
+ outline(pos-10,y+27,20,20,10,UI_DARK,UI_HOVER);
+ int r=isHot(id)?7:6;
+ box(pos-r,y+37-r,r*2,r*2,r,UI_ACCENT);
  hit(id,x,y+22,w,30);Hit *a=&ui.hits[ui.count-1];a->slider=value;a->lo=lo;a->hi=hi;
 }
 static void chooser(int id,int x,int y,int w,PCWSTR str){
- outline(x,y,w,38,7,isHot(id)?UI_LIME:UI_EDGE,UI_CARD);
+ outline(x,y,w,38,7,isHot(id)?UI_ACCENT:UI_EDGE,UI_CARD);
  txt(U_TEXT,x+13,y,w-46,38,UI_FG,str,DT_LEFT);
  txt(U_ICON,x+w-33,y,26,38,UI_SUB,L"\uE70D",DT_CENTER);
  hit(id,x,y,w,38);

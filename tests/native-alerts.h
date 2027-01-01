@@ -90,14 +90,28 @@ static void nativeAlertDesktop(void){
  cfg=draft;data=prior;activeFixture=fixture;resetLimits();refresh();syncTimers();
  puts("No taskbar or game: real RAM threshold beyond 6s, click-through, pending hide reversal and 24 leak-free cycles OK");
 }
-// Move a disposable taskbar on this private desktop between the visible
-// position and Windows' two-pixel auto-hide edge. Never touch Explorer.
+// Replay the two-pixel auto-hide edge and intermediate shell positions on
+// our non-input desktop. Deliver real WM_TIMER messages, never keyboard input.
+static void moveTestBar(int depth,int wait){
+ ASSERT_OK(SetWindowPos(bar,NULL,0,GetSystemMetrics(SM_CYSCREEN)-depth,0,0,
+    SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER));
+ moved(NULL,EVENT_OBJECT_LOCATIONCHANGE,bar,OBJID_WINDOW,0,0,0);
+ pump(wait);
+}
+static void checkDocked(RECT expected){
+ RECT r;
+ ASSERT_OK(IsWindowVisible(panel)&&GetWindowRect(panel,&r)&&EqualRect(&r,&expected));
+ ASSERT_OK(!IsWindowVisible(alertView.hwnd)&&IsRectEmpty(&alertView.bounds));
+ ASSERT_OK(!motion.running&&!motion.frame.dc&&motion.expanded&&activeAlertBits());
+ ASSERT_OK(SendMessageW(panel,WM_NCHITTEST,0,MAKELPARAM(r.left+4,r.top+4))==HTCLIENT);
+}
 static void nativeAutoHide(void){
  Config draft=cfg;Metrics prior=data;HWND originalBar=bar;
  ASSERT_OK(!panel&&!gameWindow&&!alertView.hwnd);
- cfg=preset(0);cfg.game.enabled=0;cfg.quality=QUALITY_OFF;
- cfg.enabled[BLOCK_CPU]=cfg.enabled[BLOCK_GPU]=cfg.enabled[BLOCK_FPS]=0;
+ cfg=preset(2);cfg.game.enabled=0;cfg.quality=QUALITY_OFF;cfg.opacity=0;
+ cfg.enabled[BLOCK_FPS]=0;cfg.tray.panel=1;cfg.lines=1;
  cfg.alerts.limitMask=TI_BIT(TI_RAM);cfg.alerts.limit[TI_RAM]=1;cfg.alerts.margin[TI_RAM]=0;
+ cfg.alerts.onlyBlocks=1;cfg.alerts.hideDelay=60;
  int w=GetSystemMetrics(SM_CXSCREEN),h=GetSystemMetrics(SM_CYSCREEN),height=53;
  bar=CreateWindowExW(WS_EX_TOOLWINDOW,L"STATIC",L"Test strip",WS_POPUP,0,h-height,w,height,NULL,NULL,instance,NULL);
  ASSERT_OK(bar);ShowWindow(bar,SW_SHOWNOACTIVATE);
@@ -105,19 +119,63 @@ static void nativeAutoHide(void){
  ASSERT_OK(panel);panelRequested=TRUE;
  for(int k=0;k<2;k++){
   cfg.side=cfg.alerts.place=k;
-  cfg.alerts.enabled=0;refresh();
+  cfg.alerts.enabled=0;resetLimits();refresh();
+  // Freeze readings for pixel-accurate comparisons, leave motion timers live.
+  KillTimer(host,TIMER_SENSORS);data=example(FALSE);refresh();
   RECT normal;ASSERT_OK(IsWindowVisible(panel)&&GetWindowRect(panel,&normal));
-  ASSERT_OK(SetWindowPos(bar,NULL,0,h-2,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER));
-  refresh();ASSERT_OK(!IsWindowVisible(panel)&&!alertView.hwnd);
+  int wide=normal.right-normal.left;
+  moveTestBar(2,32);ASSERT_OK(!IsWindowVisible(panel)&&!alertView.hwnd);
   cfg.alerts.enabled=1;sampleLimits(TRUE,FALSE,GetTickCount64());refresh();
-  checkAlertWindow();ASSERT_OK(!IsWindowVisible(panel)&&EqualRect(&alertView.bounds,&normal));
-  ASSERT_OK(SetWindowPos(bar,NULL,0,h-height,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER));
-  refresh();ASSERT_OK(!IsWindowVisible(panel)&&IsWindowVisible(alertView.hwnd));
-  cfg.alerts.enabled=0;refresh();ASSERT_OK(IsWindowVisible(panel)&&!alertView.hwnd);
+  checkAlertWindow();ASSERT_OK(!IsWindowVisible(panel)&&motion.paired&&!motion.running);
+  RECT small=alertView.bounds;int narrow=small.right-small.left;
+  ASSERT_OK(wide>narrow&&alertView.pixels.blocks==1&&alertView.pixels.span[0].id==BLOCK_RAM);
+  HWND alert=alertView.hwnd;
+  int opening[]={9,18,25,30,33,37,41,49,53},closing[]={50,45,42,38,34,30,26,22,18,9,2};
+  for(int direction=0;direction<2;direction++){
+   int *depths=direction?closing:opening,n=direction?COUNT(closing):COUNT(opening);
+   int last=direction?wide:narrow;
+   for(int j=0;j<n;j++){
+    moveTestBar(depths[j],30);
+    ASSERT_OK(IsWindowVisible(panel)!=IsWindowVisible(alert));
+    ASSERT_OK(activeAlertBits()==TI_BIT(TI_RAM)&&alert==alertView.hwnd);
+    if(depths[j]!=height)ASSERT_OK(!IsWindowVisible(panel));
+    RECT r;ASSERT_OK(GetWindowRect(IsWindowVisible(panel)?panel:alert,&r));
+    int width=r.right-r.left;
+    ASSERT_OK(width>=narrow&&width<=wide&&(direction?width<=last:width>=last));
+    ASSERT_OK((k?r.right:r.left)==(k?normal.right:normal.left));
+    ASSERT_OK(r.bottom<=h&&r.top>=h-height);
+    if(normal.top==small.top)ASSERT_OK(r.top==normal.top);
+    last=width;
+   }
+   pump(STRIP_DURATION+45);
+   if(!direction){
+    checkDocked(normal);
+    ASSERT_OK(picture.blocks==3||picture.fontSize<cfg.fontSize);
+    refresh();checkDocked(normal);
+   }else{
+    checkAlertWindow();
+    ASSERT_OK(EqualRect(&small,&alertView.bounds)&&!motion.running&&!motion.frame.dc);
+   }
+  }
+  // Reverse in flight in both directions. The original sensor deadline survives.
+  data.ramPct=0;sampleLimits(TRUE,FALSE,GetTickCount64());data=example(FALSE);
+  U64 deadline=thresholds.due[TI_RAM];ASSERT_OK(deadline);
+  moveTestBar(height,55);moveTestBar(2,45);moveTestBar(height,STRIP_DURATION+75);
+  checkDocked(normal);ASSERT_OK(thresholds.due[TI_RAM]==deadline);
+  // A top or opposite-side alert is independent, a live same-side alert
+  // cannot replace the complete row, even if it starts while Start is open.
+  cfg.alerts.place=ALERT_TOP;refresh();checkAlertWindow();ASSERT_OK(IsWindowVisible(panel));
+  cfg.alerts.place=1-k;refresh();checkAlertWindow();ASSERT_OK(IsWindowVisible(panel));
+  cfg.alerts.place=k;refresh();checkDocked(normal);
+  cfg.alerts.onlyBlocks=0;refresh();moveTestBar(2,STRIP_DURATION+60);
+  checkAlertWindow();ASSERT_OK(EqualRect(&normal,&alertView.bounds));
+  cfg.alerts.onlyBlocks=1;refresh();moveTestBar(height,45);
+  cfg.alerts.enabled=0;refresh();pump(STRIP_DURATION+35);
+  ASSERT_OK(IsWindowVisible(panel)&&!alertView.hwnd&&!motion.running&&!motion.frame.dc);
  }
  panelRequested=FALSE;DestroyWindow(bar);bar=originalBar;ASSERT_OK(!panel);
- cfg=draft;data=prior;resetLimits();refresh();
- puts("Private auto-hide fixture: identical screen coordinates left/right, no duplicate, original strip restored OK");
+ cfg=draft;data=prior;resetLimits();refresh();syncTimers();
+ puts("Private auto-hide fixture: full clickable row, left/right, single stationary strip, reversals, delay and cleanup OK");
 }
 static void nativeAlertGame(void){
  Config draft=cfg;Metrics prior=data;int source=frameSource;

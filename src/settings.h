@@ -1,3 +1,4 @@
+#include <dwmapi.h>
 #include "ui-base.h"
 #include "ui-fonts.h"
 #include "ui-history.h"
@@ -425,7 +426,12 @@ static void openSettings(void){
  HMODULE dwm=LoadLibraryExW(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
  if(dwm){
   HRESULT (WINAPI *set)(HWND,DWORD,LPCVOID,DWORD)=(void*)GetProcAddress(dwm,"DwmSetWindowAttribute");
-  BOOL dark=TRUE;if(set)set(settings,20,&dark,sizeof dark);FreeLibrary(dwm);
+  if(set){
+   BOOL dark=TRUE;COLORREF caption=UI_BG;
+   set(settings,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof dark);
+   set(settings,DWMWA_CAPTION_COLOR,&caption,sizeof caption);
+  }
+  FreeLibrary(dwm);
  }
  ShowWindow(settings,SW_SHOWNORMAL);if(!IsWindowVisible(settings))ShowWindow(settings,SW_SHOW);SetForegroundWindow(settings);UpdateWindow(settings);postRefresh();
 }

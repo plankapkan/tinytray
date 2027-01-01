@@ -5,7 +5,7 @@ static void pageMeters(void){
  for(int i=0;i<4;i++){
   int id=cfg.order[i],top=y+40+i*72;
   BOOL selected=id==ui.selected;
-  outline(x,top,w,62,9,selected?UI_LIME:UI_EDGE,selected?RGB(36,51,50):isHot(A_PICK+id)?UI_LIFT:UI_CARD);
+  outline(x,top,w,62,9,selected?UI_ACCENT:UI_EDGE,selected?UI_SELECTED:isHot(A_PICK+id)?UI_LIFT:UI_CARD);
   box(x+16,top+14,4,34,2,cfg.color[FPS_COLOR+id]);
   lineText(U_MED,x+34,top+8,205,cfg.color[FPS_COLOR+id],groups[id]);
   lineText(U_SMALL,x+34,top+30,215,UI_SUB,groupNames[id]);
@@ -17,7 +17,7 @@ static void pageMeters(void){
    txt(U_ICON,pos,top+14,32,34,enabled?UI_FG:UI_EDGE,j?L"\uE70D":L"\uE70E",DT_CENTER);
    if(enabled)hit(key,pos,top+14,32,34);
   }
-  sw(A_TOGGLE+id,x+w-53,top+21,id==BLOCK_FPS?shownFrameMode()!=QUALITY_OFF:cfg.enabled[id]);hit(A_TOGGLE+id,x+w-61,top,61,62);
+  sw(A_TOGGLE+id,x+w-57,top+21,id==BLOCK_FPS?shownFrameMode()!=QUALITY_OFF:cfg.enabled[id]);hit(A_TOGGLE+id,x+w-61,top,61,62);
  }
  hint(x,y+342,w,50,L"Выберите блок для настройки. Стрелки меняют порядок, переключатель скрывает блок целиком.");
  x=UI_SECOND;w=UI_R-x;
@@ -45,7 +45,7 @@ static void pageMeters(void){
   BOOL on=plotShown(id);
   if(isHot(A_PLOT_OPEN))box(x-7,pos+1,w+14,42,6,UI_LIFT);
   txt(U_TEXT,x,pos,w-100,44,UI_FG,id==BLOCK_GPU?L"График загрузки GPU":L"График занятой памяти",DT_LEFT);
-  txt(U_SM_BOLD,x+w-103,pos,76,44,on?UI_LIME:UI_SUB,on?L"Вкл.":L"Выкл.",DT_RIGHT);
+  txt(U_SM_BOLD,x+w-103,pos,76,44,on?UI_ACCENT:UI_SUB,on?L"Вкл.":L"Выкл.",DT_RIGHT);
   txt(U_ICON,x+w-20,pos,20,44,UI_SUB,L"\uE76C",DT_RIGHT);
   hit(A_PLOT_OPEN,x-7,pos,w+14,44);
   hint(x,pos+61,w,90,id==BLOCK_GPU?
@@ -73,7 +73,7 @@ static void pageColor(void){
  for(int i=0;i<COLORS;i++){
   int x=UI_X+(w+14)*(i%3),y=UI_Y+i/3*64;
   int key=A_COLOR+i;
-  outline(x,y,w,54,8,isHot(key)?UI_LIME:UI_EDGE,UI_CARD);
+  outline(x,y,w,54,8,isHot(key)?UI_ACCENT:UI_EDGE,UI_CARD);
   outline(x+12,y+11,32,32,6,UI_LIFT,cfg.color[i]);
   txt(U_TEXT,x+55,y,w-138,54,UI_FG,colorNames[i],DT_LEFT);
   WCHAR hex[16];COLORREF c=cfg.color[i];
@@ -92,14 +92,14 @@ static void pagePlace(void){
  for(int i=0;i<2;i++){
   int width=(w-12)/2,a=x+(width+12)*i,k=A_SIDE+i;
   BOOL selected=i==cfg.side;
-  outline(a,y+35,width,89,8,selected?UI_LIME:isHot(k)?UI_SUB:UI_EDGE,selected?RGB(31,49,48):UI_CARD);
+  outline(a,y+35,width,89,8,selected?UI_ACCENT:isHot(k)?UI_SUB:UI_EDGE,selected?UI_SELECTED:UI_CARD);
   box(a+13,y+49,width-26,27,4,UI_DARK);
-  for(int j=-2;j<3;j++)box(a+width/2-5+15*j,y+57,10,10,2,j?UI_LIFT:RGB(91,140,188));
+  for(int j=-2;j<3;j++)box(a+width/2-5+15*j,y+57,10,10,2,j?UI_LIFT:UI_ACCENT);
   box(a+width-36,y+58,16,3,1,UI_LOW);box(a+width-33,y+64,13,3,1,UI_LOW);
   int pos=i?a+width-85:a+20,len=i?43:53;
-  box(pos,y+55,len,15,3,UI_ACCENT);
+  outline(pos,y+55,len,15,3,selected?UI_ACCENT:UI_LOW,UI_BG);
   for(int j=0;j<3;j++)box(pos+4+j*(len-6)/3,y+60,(len-11)/3,5,1,cfg.color[CPU_COLOR+j]);
-  txt(U_SM_BOLD,a,y+80,width,34,selected?UI_LIME:UI_FG,i?L"У часов":L"Слева от «Пуска»",DT_CENTER);
+  txt(U_SM_BOLD,a,y+80,width,34,selected?UI_ACCENT:UI_FG,i?L"У часов":L"Слева от «Пуска»",DT_CENTER);
   hit(k,a,y+35,width,89);
  }
  section(x,y+152,w,L"Количество рядов");
@@ -108,7 +108,7 @@ static void pagePlace(void){
  int room=availableWidth();
  section(x,y+254,w-118,L"Ширина");
  txt(U_TEXT,x+w-134,y+250,86,32,UI_FG,L"Авто",DT_RIGHT);
- sw(A_AUTO,x+w-36,y+256,!cfg.limit);hit(A_AUTO,x+w-110,y+246,110,40);
+ sw(A_AUTO,x+w-40,y+256,!cfg.limit);hit(A_AUTO,x+w-110,y+246,110,40);
  if(cfg.limit){
   slider(A_LIMIT,x,y+289,w,L"Ограничить до",&cfg.limit,96,max(2200,min(8192,max(room,cfg.limit))),L" пкс");
  }
@@ -144,7 +144,7 @@ static void startupRow(int x,int y,int w){
   hint(x,y+42,w,48,L"Не удалось проверить задание TinyTray в Планировщике Windows.");
   return;
  }
- sw(id,x+w-36,y+9,ui.startupWanted);hit(id,x-7,y,w+14,38);
+ sw(id,x+w-40,y+9,ui.startupWanted);hit(id,x-7,y,w+14,38);
  PCWSTR help=startupEdit()<0?L"Автозапуск отключится после сохранения. TinyTray продолжит работать до выхода.":
   ui.startupSaved?L"При входе в вашу учётную запись TinyTray запускается с правами администратора для доступа к датчику Ryzen и ETW.":
   L"Для доступа к датчику Ryzen и ETW TinyTray будет запускаться с правами администратора. Защищённая копия хранится в Program Files.";
@@ -192,7 +192,7 @@ static void pageInput(void){
  }else hint(x,y+258,w,78,L"Полноэкранная игра выбирается автоматически. Для игры в окне нажмите «Выбрать…».");
  WCHAR status[380];
  wsprintfW(status,L"Сейчас  ·  %s",!modeFPS?L"сбор FPS отключён":targetName[0]?targetName:L"ожидание приложения");
- lineText(U_SMALL,x,y+341,w,UI_LIME,status);
+ lineText(U_SMALL,x,y+341,w,UI_ACCENT,status);
  x=UI_SECOND;w=UI_R-x;
  section(x,y,w,L"Интервал опроса датчиков");
  chooser(A_PERIOD,x,y+35,w,periodNames[cfg.period]);
@@ -241,7 +241,7 @@ static void pageGame(void){
  section(x,y+142,w,L"Положение в игре");
  const WCHAR *anchors[]={L"Слева вверху",L"По центру вверху",L"Справа вверху",
                         L"Слева внизу",L"По центру внизу",L"Справа внизу"};
- txt(U_SMALL,x+184,y+142,w-184,24,UI_LIME,anchors[g->anchor],DT_RIGHT);
+ txt(U_SMALL,x+184,y+142,w-184,24,UI_ACCENT,anchors[g->anchor],DT_RIGHT);
  int top=y+178,h=154;
  outline(x,top,w,h,8,UI_EDGE,UI_DARK);
  for(int i=0;i<6;i++){
@@ -249,7 +249,7 @@ static void pageGame(void){
   int cw=(w-12)*(i%3+1)/3-(a-x-6),ch=(h-12)/2;
   if(isHot(id))box(a,b,cw,ch,5,UI_CARD);
   int dot=a+12+(cw-31)*(i%3)/2;
-  box(dot,b+(i<3?11:ch-18),7,7,4,g->anchor==i?UI_LIME:UI_LIFT);
+  box(dot,b+(i<3?11:ch-18),7,7,4,g->anchor==i?UI_ACCENT:UI_LOW);
   hit(id,a,b,cw,ch);
  }
  // Map the physical position into the miniature, including the actual margins.
@@ -259,7 +259,7 @@ static void pageGame(void){
  int len=bound(MulDiv(mw,w-36,dw),48,w-36),thick=bound(MulDiv(mh,h-34,dh),9,22);
  int bx=x+17+relativePosition(w-34-len,pt.x-bounds.left,dw-mw);
  int by=top+15+relativePosition(h-30-thick,pt.y-bounds.top,dh-mh);
- box(bx,by,len,thick,3,UI_LIME);
+ box(bx,by,len,thick,3,UI_ACCENT);
  if(by+thick<top+64||by>top+90)txt(U_SMALL,x+14,top+55,w-28,44,UI_SUB,L"Выберите место на экране",DT_CENTER);
  hint(x,y+346,w,55,L"Подходит для оконных игр и режима без рамки. Клики проходят сквозь строку в игру.");
  x=UI_SECOND;
@@ -280,7 +280,7 @@ static void styleStrip(const Config *c,int x,int y,int w,int h){
  Metrics sample=example(FALSE);
  BOOL visible=preparePreview(&sample,&ui.style,previewBounds(),slot());
  cfg=saved;
- box(x,y,w,h,6,RGB(43,49,58));
+ box(x,y,w,h,6,UI_CARD);
  if(!visible){txt(U_SMALL,x,y,w,h,UI_SUB,L"Нет выбранных показателей",DT_CENTER);return;}
  SIZE size=sampleSize(&ui.style,sc(w-22),sc(h-6));
  blendSample(&ui.style,sc(x+11),sc(y)+(sc(h)-size.cy)/2,size.cx,size.cy);
@@ -306,7 +306,7 @@ static void pageProfiles(void){
    Config c=styleConfig(i);
    int top=240+106*i,id=A_PRESET+i;
    BOOL active=ui.trying&&ui.trial==id&&!memcmp(&c,&cfg,sizeof c);
-   lineText(U_MED,x,top+6,150,active?UI_LIME:UI_FG,names[i]);
+   lineText(U_MED,x,top+6,150,active?UI_ACCENT:UI_FG,names[i]);
    lineText(U_SMALL,x+150,top+6,w-300,UI_SUB,detail[i]);
    button(id,UI_R-128,top+1,128,34,active?L"Выбран":L"Примерить",active);
    styleStrip(&c,x,top+43,w,49);

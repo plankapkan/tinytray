@@ -97,7 +97,7 @@ static BOOL prepareAlert(const Metrics *m,unsigned causes,Surface *s,RECT screen
   prepareGameStrip(m,s,screen.right-screen.left,screen.bottom-screen.top,FALSE):prepare(m,s,area);
  cfg=before;return ok;
 }
-static BOOL paintAlert(void){
+static BOOL prepareAlertView(POINT *pos){
  RECT screen=alertScreen();
  Slot area=alertSlot(screen.right-screen.left);
  Surface *s=&alertView.pixels;
@@ -107,17 +107,28 @@ static BOOL paintAlert(void){
   demo=alertExample(causes);
  }
  if(!prepareAlert(alertDemo?&demo:&data,causes,s,screen,area))return FALSE;
- POINT pos=alertPoint(screen,area,s->w,s->h),src={0};
- SIZE size={s->w,s->h};
+ *pos=alertPoint(screen,area,s->w,s->h);
+ return TRUE;
+}
+static void hideAlertView(void){
+ if(alertView.hwnd&&IsWindowVisible(alertView.hwnd))ShowWindow(alertView.hwnd,SW_HIDE);
+ SetRectEmpty(&alertView.bounds);
+}
+static BOOL showAlertPixels(POINT pos,const Surface *s,SIZE size){
+ POINT src={0};
  BLENDFUNCTION bf={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
  if(!alertView.hwnd)alertView.hwnd=CreateWindowExW(
    WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST,
    ALERT_CLASS,L"TinyTray",WS_POPUP,0,0,1,1,NULL,NULL,instance,NULL);
  if(!alertView.hwnd||!UpdateLayeredWindow(alertView.hwnd,NULL,&pos,&size,s->dc,&src,0,&bf,ULW_ALPHA))return FALSE;
- alertView.bounds=(RECT){pos.x,pos.y,pos.x+s->w,pos.y+s->h};
- return SetWindowPos(alertView.hwnd,HWND_TOPMOST,pos.x,pos.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_SHOWWINDOW);
+ if(!SetWindowPos(alertView.hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW))return FALSE;
+ alertView.bounds=(RECT){pos.x,pos.y,pos.x+size.cx,pos.y+size.cy};
+ return TRUE;
 }
-static void syncAlertView(void){
- if(!activeAlertBits()&&!alertDemo){if(alertView.hwnd)closeAlertView();return;}
- if(!paintAlert())closeAlertView();
+static BOOL showAlertAt(POINT pos){
+ return showAlertPixels(pos,&alertView.pixels,(SIZE){alertView.pixels.w,alertView.pixels.h});
+}
+static BOOL paintAlert(void){
+ POINT pos;
+ return prepareAlertView(&pos)&&showAlertAt(pos);
 }

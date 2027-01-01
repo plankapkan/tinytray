@@ -50,11 +50,11 @@ static void alertAction(int id){
 }
 static void alertPreviewRow(int k,const WCHAR *label,const Surface *s,const WCHAR *message){
  int x=UI_X+126,w=UI_R-x,top=ROW_TOP+ROW_H*k;
- COLORREF color=k?UI_SUB:s&&s->dc?UI_LIME:UI_FG;
- box(UI_X,top,UI_R-UI_X,ROW_H-1,0,UI_PANEL);
- if(!k)box(UI_X+1,top+21,7,7,4,s&&s->dc?UI_LIME:UI_LOW);
+ COLORREF color=k?UI_SUB:s&&s->dc?UI_ACCENT:UI_FG;
+ box(UI_X,top,UI_R-UI_X,ROW_H-1,0,UI_BG);
+ if(!k)box(UI_X+1,top+21,7,7,4,s&&s->dc?UI_ACCENT:UI_LOW);
  txt(U_SM_BOLD,UI_X+(k?0:15),top,k?121:110,ROW_H-1,color,label,DT_LEFT);
- box(x,top+2,w,ROW_H-5,6,RGB(43,49,58));
+ box(x,top+2,w,ROW_H-5,6,UI_CARD);
  if(!s||!s->dc){
   txt(U_SMALL,x+13,top,w-26,ROW_H,UI_SUB,message,DT_LEFT);
   return;
@@ -83,7 +83,8 @@ static void drawCurrentLimit(void){
  else if(a->requireAll)wsprintfW(msg,L"Выполнено условий — %d из %d. Для показа нужны все одновременно.",matched,count);
  else lstrcpyW(msg,L"Ни одно из выбранных условий пока не выполнено.");
  if(bits)lstrcpyW(msg,L"Нет свежих данных для строки.");
- alertPreviewRow(0,caption,bits&&!alertDemo?&alertView.pixels:NULL,
+ const Surface *live=motion.paired&&motion.expanded?&picture:&alertView.pixels;
+ alertPreviewRow(0,caption,bits&&!alertDemo?live:NULL,
                  alertDemo?L"На экране пример. Нажмите Esc для возврата к текущим показаниям.":msg);
 }
 static void drawAlertExamples(void){
@@ -99,7 +100,7 @@ static void drawAlertExamples(void){
   demo=alertExample(all);
   if(!all||!prepareAlert(&demo,all,&ui.generated,screen,area))dropSurface(&ui.generated);
  }
- box(0,NAV_H,UI_W,PREVIEW_HEIGHT-NAV_H,0,UI_PANEL);
+ box(0,NAV_H,UI_W,PREVIEW_HEIGHT-NAV_H,0,UI_BG);
  drawCurrentLimit();
  alertPreviewRow(1,L"Один порог",&ui.preview,L"Недостаточно места для примера.");
  alertPreviewRow(2,L"Все пороги",&ui.generated,L"Отметьте показатели для общего примера.");
@@ -112,12 +113,12 @@ static void drawLimitValue(int k){
  unsigned bit=TI_BIT(i);
  int top=LIMIT_ROW_Y+k*LIMIT_ROW_H,x=UI_X+UI_COL-224;
  BOOL selected=i==ui.alertIndex;
- COLORREF bg=selected?UI_ACCENT:isHot(A_AL_PICK+i)?UI_CARD:UI_BG;
+ COLORREF bg=selected?UI_SELECTED:isHot(A_AL_PICK+i)?UI_CARD:UI_BG;
  box(x,top+2,104,LIMIT_ROW_H-6,0,bg);
  WCHAR number[48];
  if(value>=0)wsprintfW(number,L"%d%s",value,alertUnits(i,FALSE));
  else lstrcpyW(number,L"—");
- if(activeAlertBits()&bit)box(x+1,top+14,7,7,4,UI_LIME);
+ if(activeAlertBits()&bit)box(x+1,top+14,7,7,4,UI_ACCENT);
  txt(U_TEXT,x+12,top,87,LIMIT_ROW_H-2,value<0?UI_LOW:UI_SUB,number,DT_RIGHT);
 }
 static void drawLiveLimits(void){
@@ -128,7 +129,7 @@ static void alertTable(int x,int y,int w){
  AlertOptions *a=&cfg.alerts;
  int choice=min(365,w-182);
  sw(A_AL_ENABLE,x,y+9,a->enabled);
- txt(U_MED,x+48,y,w-choice-55,38,a->enabled?UI_LIME:UI_FG,L"Автопоказ",DT_LEFT);
+ txt(U_MED,x+48,y,w-choice-55,38,a->enabled?UI_FG:UI_SUB,L"Автопоказ",DT_LEFT);
  hit(A_AL_ENABLE,x-4,y,w-choice-4,38);
  const WCHAR *combine[]={L"Любое условие",L"Все одновременно"};
  segments(A_AL_COMBINE,x+w-choice,y,choice,38,combine,2,a->requireAll);
@@ -143,12 +144,12 @@ static void alertTable(int x,int y,int w){
  for(int k=0;k<COUNT(alertOrder);k++){
   int i=alertOrder[k],top=LIMIT_ROW_Y+k*LIMIT_ROW_H;
   BOOL checked=!!(a->limitMask&TI_BIT(i)),selected=i==ui.alertIndex;
-  if(selected||isHot(A_AL_PICK+i))box(x-5,top,w+5,LIMIT_ROW_H-2,6,selected?UI_ACCENT:UI_CARD);
-  COLORREF border=checked||isHot(A_AL_FIXED+i)?UI_LIME:UI_LOW;
-  outline(x+6,top+8,18,18,5,border,checked?UI_LIME:UI_DARK);
+  selectionRow(x-5,top,w+5,LIMIT_ROW_H-2,selected,isHot(A_AL_PICK+i));
+  COLORREF border=checked||isHot(A_AL_FIXED+i)?UI_ACCENT:UI_LOW;
+  outline(x+6,top+8,18,18,5,border,checked?UI_ACCENT:UI_DARK);
   if(checked)txt(U_ICON,x+5,top-1,20,36,UI_DARK,L"\uE73E",DT_CENTER);
   hit(A_AL_FIXED+i,x-5,top,38,LIMIT_ROW_H-2);
-  txt(U_TEXT,x+38,top,w-267,LIMIT_ROW_H-2,selected?UI_LIME:UI_FG,alertNames[i],DT_LEFT);
+  txt(U_TEXT,x+38,top,w-267,LIMIT_ROW_H-2,UI_FG,alertNames[i],DT_LEFT);
   WCHAR limit[40];wsprintfW(limit,L"%s %d%s",i==TI_FPS?L"≤":L"≥",a->limit[i],alertUnits(i,FALSE));
   txt(U_SM_BOLD,x+w-116,top,103,LIMIT_ROW_H-2,checked?UI_FG:UI_SUB,limit,DT_RIGHT);
   hit(A_AL_PICK+i,x+33,top,w-33,LIMIT_ROW_H-2);
@@ -162,12 +163,12 @@ static void alertPlacement(int x,int y,int w){
  for(int k=0;k<3;k++){
   int width=(w-20)/3,left=x+(width+10)*k,id=A_AL_PLACE+k;
   BOOL selected=k==a->place;
-  outline(left,y,width,68,8,selected?UI_LIME:isHot(id)?UI_SUB:UI_EDGE,selected?UI_ACCENT:UI_CARD);
+  outline(left,y,width,68,8,selected?UI_ACCENT:isHot(id)?UI_SUB:UI_EDGE,selected?UI_SELECTED:UI_CARD);
   box(left+11,y+9,width-22,29,4,UI_DARK);
   box(left+15,y+30,width-30,4,2,UI_LIFT);
   int len=(width-32)/2,start=k==0?left+15:k==1?left+width-len-15:left+(width-len)/2;
-  box(start,y+(k==2?13:27),len,7,2,selected?UI_LIME:UI_SUB);
-  txt(U_SM_BOLD,left,y+38,width,28,selected?UI_LIME:UI_FG,places[k],DT_CENTER);
+  box(start,y+(k==2?13:27),len,7,2,selected?UI_ACCENT:UI_SUB);
+  txt(U_SM_BOLD,left,y+38,width,28,selected?UI_ACCENT:UI_FG,places[k],DT_CENTER);
   hit(id,left,y,width,68);
  }
  segments(A_AL_ONLY,x,y+79,w,40,parts,2,a->onlyBlocks);

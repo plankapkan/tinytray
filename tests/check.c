@@ -55,6 +55,7 @@ _Static_assert(sizeof(StyleHistory)<=sizeof testHistory.bytes,"history fixture c
 #include "frames.h"
 #include "plots.h"
 #include "alerts.h"
+#include "motion.h"
 int wmain(int argc,WCHAR **argv){
  instance=GetModuleHandleW(NULL);
  HICON icon=meterIcon();
@@ -87,6 +88,6 @@ int wmain(int argc,WCHAR **argv){
   showPage(i);drawSettings();WCHAR file[120];wsprintfW(file,L"previews\\wide%d.bmp",i);bmp(&ui.buffer,file);
  }
  ui.width=0;
- data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();testAlerts();validate();
+ data=actual;testIcons();testStartupDefinition();testStartupUi();testFrameSources();testPlots();testAlerts();testMotion();validate();
  closeSensors();testLoginReadiness();DestroyIcon(icon);return 0;
 }

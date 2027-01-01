@@ -13,12 +13,12 @@ static void navigation(void){
   int extra=UI_W-UI_MIN_W;
   int page=order[k],w=widths[k]+(extra*(k+1))/COUNT(order)-(extra*k)/COUNT(order),id=A_TAB+page;
   BOOL active=page==groupPage(ui.page);
-  COLORREF fg=active?UI_LIME:isHot(id)?UI_FG:UI_SUB;
-  if(isHot(id))box(x+3,8,w-6,40,6,UI_CARD);
+  COLORREF fg=active||isHot(id)?UI_FG:UI_SUB;
+  if(active||isHot(id))box(x+3,8,w-6,40,5,active?UI_SELECTED:UI_CARD);
   int pad=(k==COUNT(order)-1?21:13)+(w-widths[k])/2;
-  txt(U_ICON,x+pad,0,24,NAV_H,fg,icons[k],DT_CENTER);
+  txt(U_ICON,x+pad,0,24,NAV_H,active?UI_ACCENT:fg,icons[k],DT_CENTER);
   txt(U_MED,x+pad+33,0,w-pad-35,NAV_H,fg,pages[page],DT_LEFT);
-  if(active)box(x+pad,NAV_H-3,w-pad*2,3,1,UI_LIME);
+  if(active)box(x+w/2-12,45,24,3,2,UI_ACCENT);
   hit(id,x,0,w,NAV_H);
   x+=w;
  }
@@ -28,8 +28,8 @@ static void subpages(const int *order,const WCHAR **text,int n){
  box(x,y,w,38,7,UI_DARK);
  for(int j=0;j<n;j++){
   int a=x+141*j,id=A_SECTION+order[j];BOOL selected=ui.page==order[j];
-  if(selected||isHot(id))box(a+3,y+3,135,32,5,selected?UI_ACCENT:UI_CARD);
-  txt(U_SM_BOLD,a,y,141,38,selected?UI_LIME:UI_SUB,text[j],DT_CENTER);
+  if(selected||isHot(id))box(a+3,y+3,135,32,5,selected?UI_SELECTED:UI_CARD);
+  txt(U_SM_BOLD,a,y,141,38,selected?UI_ACCENT:UI_SUB,text[j],DT_CENTER);
   hit(id,a,y,141,38);
  }
 }
@@ -83,7 +83,7 @@ static void drawFocus(void){
  }
 }
 static void footer(void){
- box(0,UI_BOTTOM,UI_W,UI_H-UI_BOTTOM,0,UI_PANEL);rule(0,UI_BOTTOM,UI_W);
+ box(0,UI_BOTTOM,UI_W,UI_H-UI_BOTTOM,0,UI_BG);rule(0,UI_BOTTOM,UI_W);
  int x=UI_X;
  BOOL changed=changedSettings();
  if(ui.trying){
@@ -97,7 +97,7 @@ static void footer(void){
   changed?L"Изменения видны сразу. Нажмите «Сохранить», чтобы оставить их.":
   L"Esc  —  отмена      ·      Ctrl + Enter  —  сохранить";
  RECT r={x,UI_BOTTOM+8,UI_R-304,UI_H-8};
- HGDIOBJ old=SelectObject(ui.dc,ui.fonts[U_SMALL]);SetTextColor(ui.dc,ui.notice[0]||changed?UI_LIME:UI_SUB);
+ HGDIOBJ old=SelectObject(ui.dc,ui.fonts[U_SMALL]);SetTextColor(ui.dc,ui.notice[0]||changed?UI_ACCENT:UI_SUB);
  RECT bounds=r;DrawTextW(ui.dc,status,-1,&bounds,DT_LEFT|DT_WORDBREAK|DT_CALCRECT|DT_NOPREFIX);
  r.top+=max(0,(r.bottom-bounds.bottom)/2);
  DrawTextW(ui.dc,status,-1,&r,DT_LEFT|DT_WORDBREAK|DT_NOPREFIX);SelectObject(ui.dc,old);

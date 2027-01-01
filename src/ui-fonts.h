@@ -90,14 +90,14 @@ static void familyList(int y){
  section(x,y,w,L"Шрифты Windows");
  WCHAR count[58];wsprintfW(count,L"%d из %d",familyCount?ui.fontIndex+1:0,familyCount);
  txt(U_SMALL,x+w-130,y,130,24,UI_SUB,count,DT_RIGHT);
- outline(x,y+36,w,FACE_HEIGHT*VISIBLE_FACES+14,9,UI_EDGE,UI_PANEL);
+ outline(x,y+36,w,FACE_HEIGHT*VISIBLE_FACES+14,9,UI_EDGE,UI_BG);
  for(int j=0;j<VISIBLE_FACES && j+ui.fontTop<familyCount;j++){
   int index=j+ui.fontTop,top=FIRST_FACE_Y+j*FACE_HEIGHT;
   BOOL selected=ui.fontIndex==index;
-  if(selected||isHot(A_FAMILY+j))box(x+7,top,w-29,FACE_HEIGHT-2,6,selected?UI_ACCENT:UI_LIFT);
-  txt(U_TEXT,x+19,top,w-163,FACE_HEIGHT-2,selected?UI_LIME:UI_FG,families[index],DT_LEFT);
+  selectionRow(x+7,top,w-29,FACE_HEIGHT-2,selected,isHot(A_FAMILY+j));
+  txt(U_TEXT,x+19,top,w-163,FACE_HEIGHT-2,UI_FG,families[index],DT_LEFT);
   HFONT f=makeFont(families[index],16,400),old=ui.fonts[U_BIG];ui.fonts[U_BIG]=f;
-  txt(U_BIG,x+w-141,top,105,FACE_HEIGHT-2,selected?UI_LIME:UI_SUB,iconFontPage()?L"63  49  100":L"FPS 144",DT_RIGHT);
+  txt(U_BIG,x+w-141,top,105,FACE_HEIGHT-2,selected?UI_FG:UI_SUB,iconFontPage()?L"63  49  100":L"FPS 144",DT_RIGHT);
   ui.fonts[U_BIG]=old;DeleteObject(f);hit(A_FAMILY+j,x+6,top,w-24,FACE_HEIGHT);
  }
  int track=FACE_HEIGHT*VISIBLE_FACES;
@@ -114,10 +114,10 @@ static void pageFonts(void){
  const WCHAR *names[]={L"Обычный",L"Средний",L"Жирный",L"Максимум"};
  section(x,y,w,L"Менять шрифт");segments(A_SCOPE,x,y+36,w,40,modes,3,ui.fontScope);
  lineText(U_MED,x,y+97,190,UI_FG,L"Подписи групп");
- txt(U_TEXT,x+177,y+97,w-177,24,UI_LIME,cfg.titleFace,DT_RIGHT);
+ txt(U_TEXT,x+177,y+97,w-177,24,UI_ACCENT,cfg.titleFace,DT_RIGHT);
  segments(A_TITLEWT,x,y+129,w,41,names,4,weightId(cfg.titleWeight));
  lineText(U_MED,x,y+190,167,UI_FG,L"Значения");
- txt(U_TEXT,x+161,y+190,w-161,24,UI_LIME,cfg.face,DT_RIGHT);
+ txt(U_TEXT,x+161,y+190,w-161,24,UI_ACCENT,cfg.face,DT_RIGHT);
  segments(A_VALUEWT,x,y+222,w,41,names,4,weightId(cfg.valueWeight));
  hint(x,y+293,w,86,L"Прокрутите список, нажмите ↑ и ↓ или начните вводить название шрифта. Размер текста задаётся отдельно на вкладках «Панель задач» и «В игре».");
 }

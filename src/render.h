@@ -1,5 +1,9 @@
 // Pixels in this top-down DIB are premultiplied BGRA after compose().
-typedef struct {HDC dc;HBITMAP bitmap;HGDIOBJ original;DWORD *bits;int w,h,fontSize,rows;} Surface;
+typedef struct {int id,left,width;} BlockSpan;
+typedef struct {
+ HDC dc;HBITMAP bitmap;HGDIOBJ original;DWORD *bits;int w,h,fontSize,rows;
+ int blocks;BlockSpan span[BLOCKS];
+} Surface;
 static void dropSurface(Surface *s){
  if(s->dc){SelectObject(s->dc,s->original);DeleteObject(s->bitmap);DeleteDC(s->dc);}
  ZeroMemory(s,sizeof(*s));
@@ -29,7 +33,7 @@ static DWORD mixPixels(DWORD a,DWORD b,unsigned t){
 }
 static BOOL scaleSurface(Surface *dest,const Surface *source,int w,int h){
  if(!source->bits||source==dest||w<=0||h<=0||w>source->w||h>source->h||!surface(dest,w,h))return FALSE;
- dest->fontSize=MulDiv(source->fontSize,h,source->h);dest->rows=source->rows;
+ dest->fontSize=MulDiv(source->fontSize,h,source->h);dest->rows=source->rows;dest->blocks=0;
  int sx=(source->w*65536+w/2)/w,sy=(source->h*65536+h/2)/h;
  GdiFlush();
  for(int y=0,fy=(sy-65536)/2;y<h;y++,fy+=sy){
@@ -339,7 +343,9 @@ static void paintRow(Paint *p,const Layout *l,Surface *s,int pass){
   p->bottom=p->y+(l->lineH+px(p,19))/2;
   for(int j=l->start[r];j<l->start[r+1];j++){
    if(j>l->start[r]){divider(p);if(!p->shrink && l->id[j]==BLOCK_RAM)p->x+=px(p,9);}
+   int begin=p->x;
    block(p,l->id[j]);
+   if(pass==1&&l->rows==1)s->span[s->blocks++]=(BlockSpan){l->id[j],begin,p->x-begin};
   }
  }
 }
@@ -369,7 +375,7 @@ static BOOL render(const Metrics *m,Surface *out,int maxW,int maxH){
  if(!l.n)return FALSE;
  BOOL ok=surface(out,l.width,l.height)&&surface(&mask,l.width,l.height);
  if(ok){
-  out->fontSize=l.size;out->rows=l.rows;
+  out->fontSize=l.size;out->rows=l.rows;out->blocks=0;
   paintRow(&paint,&l,out,1);paintRow(&paint,&l,&mask,2);
   GdiFlush();compose(out,&mask);
  }

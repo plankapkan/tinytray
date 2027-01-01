@@ -96,11 +96,11 @@ static void previewRow(int i){
  BOOL game=previewInGame();
  Surface *s=i==1?&ui.preview:i==2?&ui.generated:&ui.live;
  BOOL visible=s->dc!=NULL;
- box(UI_X,top,UI_R-UI_X,ROW_H-1,0,UI_PANEL);
- if(i==0)box(UI_X+1,top+21,7,7,4,visible?UI_LIME:UI_LOW);
- txt(U_SM_BOLD,UI_X+(i?0:15),top,122,ROW_H-1,i?UI_SUB:UI_LIME,
+ box(UI_X,top,UI_R-UI_X,ROW_H-1,0,UI_BG);
+ if(i==0)box(UI_X+1,top+21,7,7,4,visible?UI_ACCENT:UI_LOW);
+ txt(U_SM_BOLD,UI_X+(i?0:15),top,122,ROW_H-1,i?UI_SUB:UI_ACCENT,
      i==0?L"Сейчас":i==1?L"Образец":L"С генерацией",DT_LEFT);
- box(x,top+2,w,ROW_H-5,6,RGB(43,49,58));
+ box(x,top+2,w,ROW_H-5,6,UI_CARD);
  if(!visible||(i==2&&(!shownFrameMode()||!cfg.show[O_FG]))){
   txt(U_SMALL,x+13,top,w-26,ROW_H,UI_SUB,i==0?L"Нет текущих данных":
    i==2&&(!shownFrameMode()||!cfg.show[O_FG])?L"Отображение генерации выключено":L"Выберите показатели для отображения",DT_LEFT);
@@ -131,7 +131,7 @@ static void previewRow(int i){
 static void drawPreview(void){
  updateStrips();
  if(ui.previewOnly){previewRow(0);return;}
- box(0,NAV_H,UI_W,PREVIEW_HEIGHT-NAV_H,0,UI_PANEL);
+ box(0,NAV_H,UI_W,PREVIEW_HEIGHT-NAV_H,0,UI_BG);
  for(int i=0;i<3;i++)previewRow(i);
  rule(0,PREVIEW_HEIGHT-1,UI_W);
 }

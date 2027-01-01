@@ -45,16 +45,19 @@ static void uiRegister(void);
 static BOOL uiKey(MSG *msg);
 static void showMenu(void);
 static void attach(void);
+static BOOL motionTicking(void);
+static void resetMotion(void);
 static void refresh(void);
 static void postRefresh(void){
  if(host && !renderPending){renderPending=TRUE;PostMessageW(host,UPDATE_PANEL,0,0);}
 }
 static void CALLBACK moved(HWINEVENTHOOK hook,DWORD ev,HWND wnd,LONG obj,LONG child,DWORD tid,DWORD time){
- if(wnd==bar && obj==OBJID_WINDOW)postRefresh();
+ if(wnd==bar&&obj==OBJID_WINDOW&&!motionTicking())postRefresh();
 }
 static void attach(void){
  panelRequested=wantPanel();
  if(!panelRequested){
+  resetMotion();
   KillTimer(host,TIMER_ATTACH);
   if(barHook){UnhookWinEvent(barHook);barHook=NULL;}
   if(panel)DestroyWindow(panel);
@@ -63,6 +66,7 @@ static void attach(void){
   return;
  }
  if(panel && IsWindow(panel))return;
+ resetMotion();
  bar=FindWindowW(L"Shell_TrayWnd",NULL);
  if(bar)panel=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_LAYERED,PANEL_CLASS,L"TinyTray",
     WS_CHILD,0,0,1,1,bar,NULL,instance,NULL);
@@ -129,6 +133,7 @@ static POINT trayPoint(Slot area,int w,int h){
  return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
 }
 #include "alert-window.h"
+#include "tray-motion.h"
 // Publish diagnostics like the existing temperature status. No logfile,
 // network, or game access is needed to verify the currently displayed FPS.
 static void frameStatus(void){
@@ -161,29 +166,9 @@ static void refresh(void){
  }
  updateLoads(FALSE);
  if(trackFrames!=framesWanted()||hardwareBefore!=(sensorMask!=0)||(!settings&&!trackFrames&&session))syncTimers();
- updateTrayIcons();syncAlertView();
+ updateTrayIcons();syncStrips();
  if(gameWindow)updateGame(GetForegroundWindow(),TRUE);
  frameStatus();
- if(!panel)return;
- RECT r;
- if((!cfg.tray.panel&&!traySample)||!GetWindowRect(bar,&r)||!IsWindowVisible(bar)||r.top>=GetSystemMetrics(SM_CYSCREEN)-4||r.bottom<=4){
-  if(IsWindowVisible(panel))ShowWindow(panel,SW_HIDE);
-  return;
- }
- Slot area=slot();
- Metrics model;if(traySample)model=example(FALSE);
- if(!prepare(traySample?&model:&data,&picture,area)){ShowWindow(panel,SW_HIDE);return;}
- POINT pt=trayPoint(area,picture.w,picture.h);
- if(alertOverlaps((POINT){r.left+pt.x,r.top+pt.y},picture.w,picture.h)){ShowWindow(panel,SW_HIDE);return;}
- SetWindowPos(panel,HWND_TOP,pt.x,pt.y,picture.w,picture.h,SWP_NOACTIVATE);
- POINT src={0};
- SIZE size={picture.w,picture.h};
- BLENDFUNCTION blendFn={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
- BOOL shown=UpdateLayeredWindow(panel,NULL,NULL,&size,picture.dc,&src,0,&blendFn,ULW_ALPHA);
- SetPropW(host,L"TinyTray.Paint",(HANDLE)(INT_PTR)(shown?1:-((int)GetLastError())));
- if(shown){
-  if(!IsWindowVisible(panel))SetWindowPos(panel,HWND_TOP,0,0,0,0,SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOMOVE|SWP_NOSIZE);
- }
 }
 static void syncTimers(void){
  // One wake-up and one paint for coincident FPS and hardware samples.
@@ -386,10 +371,11 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_RBUTTONUP:showMenu();return 0;
  case WM_LBUTTONUP:PostMessageW(host,OPEN_SETTINGS,0,0);return 0;
  case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
- case WM_DISPLAYCHANGE:if(trackFrames)openDisplay();prevTime=0;postRefresh();return 0;
- case WM_SETTINGCHANGE:case WM_DPICHANGED:postRefresh();return 0;
+ case WM_DISPLAYCHANGE:resetMotion();if(trackFrames)openDisplay();prevTime=0;postRefresh();return 0;
+ case WM_SETTINGCHANGE:case WM_DPICHANGED:resetMotion();postRefresh();return 0;
  case WM_TIMER:
   if(h!=host)break;
+  if(w==TIMER_STRIP){motionTick();return 0;}
   if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
   if(w==TIMER_LOGIN){retryLogin();return 0;}
   if(w==TIMER_ATTACH)attach();
@@ -397,16 +383,16 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(settings)updateSettings();postRefresh();return 0;
  case WM_POWERBROADCAST:
   if(h==host&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC)){
-   resetLimits();endAlertDemo();closeAlertView();postRefresh();
+   resetMotion();resetLimits();endAlertDemo();closeAlertView();postRefresh();
   }
   return TRUE;
  case WM_ENDSESSION:if(w)stopTrace();return 0;
  case WM_DESTROY:
   if(h!=host){
-   if(panel==h)panel=NULL;
+   if(panel==h){panel=NULL;resetMotion();}
    if(host&&panelRequested)SetTimer(host,TIMER_ATTACH,1000,NULL);return 0;
   }
-  closeAlertView();shutdownOverlay();
+  resetMotion();closeAlertView();shutdownOverlay();
   if(barHook)UnhookWinEvent(barHook);
   if(settings)DestroyWindow(settings);
   removeTrayIcons();

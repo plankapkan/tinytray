@@ -92,9 +92,9 @@ static void drawIconValues(void){
  const TrayOptions *t=&cfg.tray;
  int x=UI_X,w=UI_COL;
  // This single preview mirrors the taskbar density and uses the real readings.
- box(x,129,UI_R-x,62,9,UI_PANEL);
+ box(x,129,UI_R-x,62,7,UI_CARD);
  txt(U_MED,x+20,129,218,62,UI_FG,L"Предпросмотр",DT_LEFT);
- txt(U_SMALL,x+168,129,264,62,t->enabled?UI_LIME:UI_SUB,
+ txt(U_SMALL,x+168,129,264,62,t->enabled?UI_ACCENT:UI_SUB,
     t->enabled?L"Значки включены":L"Так будет после включения",DT_LEFT);
  int pos=UI_R-27;
  SYSTEMTIME clock;GetLocalTime(&clock);
@@ -118,7 +118,7 @@ static void drawIconValues(void){
  if(ui.iconFonts)return;
  for(int i=0;i<TI_COUNT;i++){
   int top=ICON_LIST_Y+ICON_STEP*i;
-  COLORREF base=i==ui.iconIndex?UI_ACCENT:isHot(A_ICON_PICK+i)||isHot(A_ICON_TOGGLE+i)?UI_CARD:UI_BG;
+  COLORREF base=i==ui.iconIndex?UI_SELECTED:isHot(A_ICON_PICK+i)||isHot(A_ICON_TOGGLE+i)?UI_CARD:UI_BG;
   box(x+9,top+3,31,32,0,base);
   drawNumber(i,x+13,top+8);
   int right=x+w-70,left=x+266;
@@ -128,7 +128,7 @@ static void drawIconValues(void){
 }
 static void levelSwatch(int i,int x,int y,int w,COLORREF color,PCWSTR text){
  int id=A_LEVEL+i;
- outline(x,y,w,44,7,isHot(id)?UI_LIME:UI_EDGE,UI_CARD);
+ outline(x,y,w,44,7,isHot(id)?UI_ACCENT:UI_EDGE,UI_CARD);
  box(x+13,y+11,22,22,5,color);
  txt(U_SM_BOLD,x+47,y,w-52,44,UI_FG,text,DT_LEFT);
  hit(id,x,y,w,44);
@@ -143,8 +143,8 @@ static void fontExamples(int x,int y,int w){
  Metrics m={.cpuTemp=63,.gpuTemp=49};
  Surface out={0};
  int count=bound(sc(half-20)/(side+4),1,COUNT(examples));
- box(x,y,half,60,8,RGB(34,37,42));
- box(x+half+12,y,half,60,8,RGB(235,238,244));
+ box(x,y,half,60,8,RGB(30,30,30));
+ box(x+half+12,y,half,60,8,RGB(242,242,242));
  for(int j=0;j<count;j++){
   int i=metrics[j];
   const IconStyle *style=&cfg.tray.style[i];
@@ -163,12 +163,12 @@ static void pageNumberFont(void){
  NumberFont *font=&cfg.tray.font;
  const WCHAR *names[]={L"Обычный",L"Средний",L"Жирный",L"Максимум"};
  section(x,ICON_LIST_Y,w,L"Общий шрифт значков");
- txt(U_TEXT,x+220,ICON_LIST_Y,w-220,24,UI_LIME,font->face,DT_RIGHT);
+ txt(U_TEXT,x+220,ICON_LIST_Y,w-220,24,UI_ACCENT,font->face,DT_RIGHT);
  segments(A_NUM_WEIGHT,x,289,w,40,names,COUNT(names),weightId(font->weight));
  slider(A_NUM_SIZE,x,348,w,L"Размер цифр",&font->percent,70,100,L"%");
  if(isHot(A_NUM_OUTLINE))box(x-7,410,w+14,38,6,UI_CARD);
  txt(U_TEXT,x,410,w-64,38,UI_FG,L"Контрастный контур",DT_LEFT);
- sw(A_NUM_OUTLINE,x+w-36,419,font->outline);hit(A_NUM_OUTLINE,x-7,410,w+14,38);
+ sw(A_NUM_OUTLINE,x+w-40,419,font->outline);hit(A_NUM_OUTLINE,x-7,410,w+14,38);
  rule(x,464,w);
  section(x,483,w,L"Образцы в масштабе 1:1");
  fontExamples(x,522,w);
@@ -197,7 +197,7 @@ static IconReading iconExample(int i){
 static void drawIconExample(Surface *stamp,const IconReading *sample,int side,int x,int y){
  if(!numberPixels(stamp,side,sample->digits,sample->color,sample->mark,sample->unit))return;
  int draw=min(side,sc(28));
- box(x-15,y-15,30,30,5,RGB(34,37,42));
+ box(x-15,y-15,30,30,5,RGB(30,30,30));
  blendSample(stamp,sc(x)-draw/2,sc(y)-draw/2,draw,draw);
 }
 static void markWeights(int i,int x,int y,int w){
@@ -210,10 +210,10 @@ static void markWeights(int i,int x,int y,int w){
  for(int j=0;j<MARK_WEIGHTS;j++){
   int left=x+w*j/MARK_WEIGHTS,right=x+w*(j+1)/MARK_WEIGHTS;
   int id=A_MARK_WEIGHT+j,cx=(left+right)/2;
-  if(j==selected||isHot(id))box(left+3,y+3,right-left-6,36,5,j==selected?UI_ACCENT:UI_CARD);
+  if(j==selected||isHot(id))box(left+3,y+3,right-left-6,36,5,j==selected?UI_SELECTED:UI_CARD);
   sample.mark.weight=j;
   drawIconExample(&stamp,&sample,side,cx-40,y+21);
-  txt(U_SM_BOLD,cx-17,y,92,42,j==selected?UI_LIME:UI_SUB,
+  txt(U_SM_BOLD,cx-17,y,92,42,j==selected?UI_ACCENT:UI_SUB,
       dotMark(sample.mark.kind)?dots[j]:bars[j],DT_LEFT);
   hit(id,left,y,right-left,42);
  }
@@ -240,7 +240,7 @@ static void unitSwitch(int i,int x,int y,int w){
   drawIconExample(&stamp,&sample,size,sampleX,y+29);
   dropSurface(&stamp);
  }
- sw(A_ICON_UNIT,x+w-36,y+19,unit!=IU_NONE);
+ sw(A_ICON_UNIT,x+w-40,y+19,unit!=IU_NONE);
 }
 static void pageIcons(void){
  TrayOptions *t=&cfg.tray;
@@ -249,7 +249,7 @@ static void pageIcons(void){
  int right=UI_R-252;
  if(isHot(A_MAIN_ICON))box(right-231,74,238,38,6,UI_CARD);
  txt(U_TEXT,right-231,74,180,38,UI_FG,L"Значок TinyTray",DT_RIGHT);
- sw(A_MAIN_ICON,right-36,83,t->appIcon);hit(A_MAIN_ICON,right-231,74,238,38);
+ sw(A_MAIN_ICON,right-40,83,t->appIcon);hit(A_MAIN_ICON,right-231,74,238,38);
  int x=UI_X,w=UI_COL;
  const WCHAR *tabs[]={L"Показатели",L"Шрифт и размер"};
  segments(A_ICON_VIEW,x,204,332,38,tabs,2,ui.iconFonts);
@@ -257,10 +257,9 @@ static void pageIcons(void){
  for(int i=0;i<TI_COUNT;i++){
   int top=ICON_LIST_Y+ICON_STEP*i,id=A_ICON_PICK+i;
   BOOL selected=ui.iconIndex==i,on=(t->selected&TI_BIT(i))!=0;
-  if(selected||isHot(id)||isHot(A_ICON_TOGGLE+i))
-   box(x,top,w,38,7,selected?UI_ACCENT:UI_CARD);
-  txt(U_TEXT,x+49,top,216,38,selected?UI_LIME:UI_FG,metricNames[i],DT_LEFT);
-  sw(A_ICON_TOGGLE+i,x+w-47,top+9,on);
+  selectionRow(x,top,w,38,selected,isHot(id)||isHot(A_ICON_TOGGLE+i));
+  txt(U_TEXT,x+49,top,216,38,UI_FG,metricNames[i],DT_LEFT);
+  sw(A_ICON_TOGGLE+i,x+w-51,top+9,on);
   hit(id,x,top,w-61,38);hit(A_ICON_TOGGLE+i,x+w-61,top,61,38);
  }
  x=UI_SECOND;
@@ -280,7 +279,7 @@ static void pageIcons(void){
     outline(a,351,36,36,9,s->fixed==quickInks[j]?UI_FG:UI_LOW,UI_BG);
    box(a+5,356,26,26,6,quickInks[j]);hit(key,a,350,37,38);
   }
-  outline(x+w-157,350,157,38,7,isHot(A_FIXED)?UI_LIME:UI_EDGE,UI_CARD);
+  outline(x+w-157,350,157,38,7,isHot(A_FIXED)?UI_ACCENT:UI_EDGE,UI_CARD);
   box(x+w-145,359,20,20,5,s->fixed);
   txt(U_SM_BOLD,x+w-113,350,106,38,UI_FG,L"Свой цвет…",DT_LEFT);
   hit(A_FIXED,x+w-157,350,157,38);
@@ -305,7 +304,7 @@ static void pageIcons(void){
  section(x,506,w,L"Метка датчика");
  if(s->mark){
   txt(U_SMALL,x+168,506,w-344,24,UI_SUB,trayIconSide()<=sc(28)?L"Образцы 1:1":L"Образцы",DT_LEFT);
-  outline(x+w-157,499,157,36,7,isHot(A_MARK_COLOR)?UI_LIME:UI_EDGE,UI_CARD);
+  outline(x+w-157,499,157,36,7,isHot(A_MARK_COLOR)?UI_ACCENT:UI_EDGE,UI_CARD);
   box(x+w-145,507,20,20,5,s->marker);
   txt(U_SM_BOLD,x+w-113,499,106,36,UI_FG,L"Цвет метки…",DT_LEFT);
   hit(A_MARK_COLOR,x+w-157,499,157,36);
