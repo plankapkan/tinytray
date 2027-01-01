@@ -51,8 +51,9 @@ static void profileFile(BOOL write){
    ok=WriteFile(file,&clean,sizeof clean,&n,NULL)&&n==sizeof clean;
   }
   else{
-   Config tmp={0};
-   ok=GetFileSize(file,NULL)<=sizeof tmp && ReadFile(file,&tmp,sizeof tmp,&n,NULL)&&decodeConfig(&tmp,n,FALSE);
+   Config tmp;BYTE raw[PROFILE_CAPACITY];
+   DWORD size=GetFileSize(file,NULL);
+   ok=size<=sizeof raw&&ReadFile(file,raw,sizeof raw,&n,NULL)&&n==size&&readProfileBytes(&tmp,raw,n,FALSE);
    if(ok)tryProfile(cleanProfile(&tmp),A_LOAD);
   }
   CloseHandle(file);
@@ -147,6 +148,7 @@ static void showPage(int page){
  if(page!=PG_GAME)closeSample();
  if(page!=PG_PLACE)endTraySample();
  ui.page=page;ui.wheel=ui.wheelTarget=0;
+ if(page==PG_ALERTS)ui.alertIndex=selectedExample();
  if(page==PG_INPUT)queryStartup();
  if(page==PG_GAME)ui.previewTarget=2;
  if(page==PG_PLACE)ui.previewTarget=1;
@@ -160,7 +162,7 @@ static void act(int id){
  else if(id==A_PREVIEW||id==A_PREVIEW_GAME)ui.previewTarget=id==A_PREVIEW_GAME?2:1;
  else if(id>=A_SECTION&&id<A_SECTION+PG_COUNT)showPage(id-A_SECTION);
  else if(id==A_GO_INPUT){showPage(PG_INPUT);ui.focus=A_TAB+PG_INPUT;}
- else if(id>=A_AL_COLOR&&id<A_AL_EDIT+TI_COUNT)alertAction(id);
+ else if(id>=A_AL_ENABLE&&id<A_AL_FIXED+TI_COUNT)alertAction(id);
  else if(id>=A_FAMILY&&id<A_FAMILY+VISIBLE_FACES)selectFace(ui.fontTop+id-A_FAMILY,FALSE);
  else if(id>=A_SCOPE&&id<A_SCOPE+3){ui.fontScope=id-A_SCOPE;selectCurrentFace();}
  else if(id>=A_TITLEWT&&id<A_TITLEWT+4){cfg.titleWeight=weights[id-A_TITLEWT];cfg.show[O_BOLD]=cfg.titleWeight>=600;}
@@ -258,11 +260,6 @@ static void previewSlider(int id){
 static void changeSlider(Hit a,int value){
  IconStyle *style=&cfg.tray.style[ui.iconIndex];
  value=bound(value,a.lo,a.hi);
- if(a.id>=A_AL_STEP&&a.id<A_AL_STEP+3){
-  int k=a.id-A_AL_STEP;
-  int *steps=cfg.alerts.steps[ui.alertIndex];
-  value=bound(value,k?steps[k-1]+1:a.lo,k<2?steps[k+1]-1:a.hi);
- }
  if(a.id==A_AL_LIMIT){
   int i=ui.alertIndex;
   cfg.alerts.margin[i]=min(cfg.alerts.margin[i],maxAlertMargin(i,value));
@@ -298,7 +295,7 @@ static BOOL uiKey(MSG *m){
   }
  }
  if(m->wParam==VK_ESCAPE){
-  if(ui.sampleWindow||traySample||alertDemoUntil){endAlertDemo();endTraySample();closeSample();invalidateUI();}
+  if(ui.sampleWindow||traySample||alertDemo){endAlertDemo();endTraySample();closeSample();invalidateUI();}
   else if(ui.trying)act(A_UNDO);
   else cancelSettings();
   return TRUE;
@@ -339,6 +336,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
   PAINTSTRUCT ps;HDC dc=BeginPaint(h,&ps);
   BOOL partial=ui.page==PG_ICONS?
    ps.rcPaint.top>=sc(128)&&ps.rcPaint.bottom<=sc(ICON_AREA_END):
+   ui.page==PG_ALERTS?ps.rcPaint.top>=sc(ROW_TOP)&&ps.rcPaint.bottom<=sc(UI_BOTTOM):
    ps.rcPaint.top>=sc(ROW_TOP)&&ps.rcPaint.bottom<=sc(ROW_TOP+ROW_H);
   drawSettingsPart(partial);
   RECT r=ps.rcPaint;
@@ -389,7 +387,7 @@ static LRESULT CALLBACK settingsProc(HWND h,UINT msg,WPARAM w,LPARAM l){
  }
  case WM_CAPTURECHANGED:ui.drag=(Hit){0};ui.pressed=0;invalidateUI();return 0;
  case WM_KILLFOCUS:
-  if(alertDemoUntil){endAlertDemo();invalidateUI();}
+  if(alertDemo){endAlertDemo();invalidateUI();}
   if(ui.sampleWindow){closeSample();invalidateUI();}
   if(ui.recording){ui.recording=FALSE;ui.notice[0]=0;invalidateUI();}
   break;
@@ -437,7 +435,12 @@ static void openGameSettings(void){
 static void updateSettings(void){
  if(!settings||IsIconic(settings))return;
  if(ui.page==PG_INPUT){invalidateUI();return;}
- if(ui.page==PG_PROFILES||ui.page==PG_ALERTS)return;
+ if(ui.page==PG_PROFILES)return;
+ if(ui.page==PG_ALERTS){
+  RECT live={0,sc(ROW_TOP),sc(UI_W),sc(ROW_TOP+ROW_H)};
+  RECT values={sc(UI_X+UI_COL-225),sc(LIMIT_ROW_Y),sc(UI_X+UI_COL-119),sc(UI_BOTTOM)};
+  InvalidateRect(settings,&live,FALSE);InvalidateRect(settings,&values,FALSE);return;
+ }
  if(ui.page==PG_ICONS){
   int i=ui.iconIndex;
   int mode=cfg.tray.style[i].mode;

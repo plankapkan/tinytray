@@ -113,7 +113,16 @@ static const COLORREF palette[]={
  RGB(247,82,108), RGB(193,124,124), RGB(193,193,124), RGB(81,164,101), RGB(162,133,197),
  RGB(54,184,84), RGB(215,60,55), RGB(54,184,84), RGB(186,188,45), RGB(207,75,59)
 };
-#define CONFIG_VERSION 0x5454000cu
+#define CONFIG_VERSION 0x5454000du
+// v12 is larger than current profiles. Only the threshold fields are retained.
+#define V12_SIZE 1816u
+#define PROFILE_CAPACITY (sizeof(Config)>V12_SIZE?sizeof(Config):V12_SIZE)
+typedef struct {
+ int unused[2],place,padding[5],enabled,requireAll,onlyBlocks;
+ unsigned unusedMasks[2],limitMask;
+ int limit[TI_COUNT],margin[TI_COUNT];
+} ThresholdsV12;
+_Static_assert(sizeof(ThresholdsV12)==136,"v12 threshold offsets");
 #define V11_SIZE offsetof(Config,alerts)
 _Static_assert(V11_SIZE==1548,"v11 profile compatibility");
 #define V10_SIZE offsetof(Config,plots)
@@ -238,6 +247,28 @@ static BOOL decodeConfig(Config *c,DWORD n,BOOL installed){
  else if(n<=V9_SIZE)for(int i=0;i<TI_COUNT;i++)c->tray.markWeight[i]=MARK_MEDIUM;
  return valid(c);
 }
+// The registry, exported profiles and all five history slots share this decoder.
+static BOOL readProfileBytes(Config *out,const BYTE *bytes,DWORD n,BOOL installed){
+ if(n<sizeof(DWORD)||n>PROFILE_CAPACITY)return FALSE;
+ if(n==V12_SIZE){
+  Config c={0};ThresholdsV12 legacy;
+  memcpy(&c,bytes,V11_SIZE);
+  if(c.version!=0x5454000cu)return FALSE;
+  memcpy(&legacy,bytes+V11_SIZE,sizeof legacy);
+  c.version=CONFIG_VERSION;c.alerts=alertDefaults();
+  c.alerts.enabled=legacy.enabled;c.alerts.place=legacy.place;
+  c.alerts.onlyBlocks=legacy.onlyBlocks;c.alerts.requireAll=legacy.requireAll;
+  c.alerts.limitMask=legacy.limitMask;
+  memcpy(c.alerts.limit,legacy.limit,sizeof legacy.limit);
+  memcpy(c.alerts.margin,legacy.margin,sizeof legacy.margin);
+  if(!valid(&c))return FALSE;
+  *out=c;return TRUE;
+ }
+ if(n>sizeof *out)return FALSE;
+ Config c={0};memcpy(&c,bytes,n);
+ if(!decodeConfig(&c,n,installed))return FALSE;
+ *out=c;return TRUE;
+}
 static void setTransparent(BOOL transparent){
  if(transparent){
   if(cfg.opacity>0)cfg.storedOpacity=cfg.opacity;
@@ -266,9 +297,9 @@ static BOOL storeProfile(const Config *profile){
 }
 static BOOL saveConfig(void){return storeProfile(&cfg);}
 static void loadConfig(void){
- DWORD n=sizeof cfg;
- if(RegGetValueW(HKEY_CURRENT_USER,regPath,L"Profile",RRF_RT_REG_BINARY,NULL,&cfg,&n)==ERROR_SUCCESS
-    && decodeConfig(&cfg,n,TRUE)){cfg=cleanProfile(&cfg);return;}
+ BYTE raw[PROFILE_CAPACITY];DWORD n=sizeof raw;
+ if(RegGetValueW(HKEY_CURRENT_USER,regPath,L"Profile",RRF_RT_REG_BINARY,NULL,raw,&n)==ERROR_SUCCESS
+    && readProfileBytes(&cfg,raw,n,TRUE)){cfg=cleanProfile(&cfg);return;}
  cfg=preset(0);setTransparent(TRUE);
  DWORD v=0;n=sizeof v;
  if(!RegGetValueW(HKEY_CURRENT_USER,regPath,L"Right",RRF_RT_REG_DWORD,NULL,&v,&n))cfg.side=!!v;
@@ -282,7 +313,6 @@ typedef struct {
  WCHAR tech[12];
  int values[180], lows[180];
  LoadHistory loads[LOAD_PLOTS];
- BYTE level[TI_COUNT];
 } Metrics;
 static Metrics data;
 static WCHAR tempSource[128];

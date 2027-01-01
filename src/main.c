@@ -16,7 +16,6 @@
 #define TIMER_SENSORS 1
 #define TIMER_ATTACH 3
 #define TIMER_LOGIN 5
-#define TIMER_ALERT 6
 
 static HINSTANCE instance;
 static HWND host,bar,panel,settings;
@@ -29,7 +28,7 @@ static int timerStep,sensorElapsed,frameElapsed;
 static BOOL trackFrames,panelRequested;
 static Config committed;
 static BOOL wantPanel(void){return cfg.tray.panel||traySample;}
-static U64 alertUntil,alertDemoUntil;
+static BOOL alertDemo;
 static BOOL stripNeeded(const Config *c){
  return c->tray.panel||traySample||(gameWindow&&c->game.enabled)||(settings&&!IsIconic(settings));
 }
@@ -124,7 +123,7 @@ static BOOL prepare(const Metrics *m,Surface *s,Slot area){
  return TRUE;
 }
 #include "tray-icons.h"
-#include "spikes.h"
+#include "limits.h"
 #include "overlay.h"
 static POINT trayPoint(Slot area,int w,int h){
  return (POINT){area.alignRight?area.right-w:area.left,bound((area.height+2-h)/2+cfg.dy,0,area.height+2-h)};
@@ -146,8 +145,7 @@ static void frameStatus(void){
  }
 }
 static void refresh(void){
- checkSpikeConfig();
- if(alertUntil||alertDemoUntil||spikes.timerAt)expireSpikes(GetTickCount64());
+ if(syncLimitRules()&&cfg.alerts.enabled)sampleLimits(TRUE,TRUE,GetTickCount64());
  if(host&&panelRequested!=wantPanel())attach();
  if(settings)syncPreviewBounds();
  BOOL hardwareBefore=sensorMask!=0;
@@ -223,10 +221,10 @@ static BOOL tick(void){
    if(hadTarget||target)changed=TRUE;
   }
  }
- if((hardware||framesReady)&&(cfg.alerts.highlight||cfg.alerts.popup||cfg.alerts.sustain)){
-  U64 now=GetTickCount64();
-  sampleSpikes(hardware,framesReady,now);
-  if(expireSpikes(now))changed=TRUE;
+ if((hardware||framesReady)&&cfg.alerts.enabled){
+  unsigned previous=activeAlertBits();
+  sampleLimits(hardware,framesReady,GetTickCount64());
+  if(previous!=activeAlertBits())changed=TRUE;
  }
  return changed;
 }
@@ -392,11 +390,6 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
  case WM_SETTINGCHANGE:case WM_DPICHANGED:postRefresh();return 0;
  case WM_TIMER:
   if(h!=host)break;
-  if(w==TIMER_ALERT){
-   KillTimer(host,TIMER_ALERT);spikes.timerAt=0;
-   if(expireSpikes(GetTickCount64())){if(settings)updateSettings();postRefresh();}
-   return 0;
-  }
   if(w==TIMER_SHORTCUT){retryShortcut();return 0;}
   if(w==TIMER_LOGIN){retryLogin();return 0;}
   if(w==TIMER_ATTACH)attach();
@@ -404,7 +397,7 @@ static LRESULT CALLBACK proc(HWND h,UINT msg,WPARAM w,LPARAM l){
   if(settings)updateSettings();postRefresh();return 0;
  case WM_POWERBROADCAST:
   if(h==host&&(w==PBT_APMSUSPEND||w==PBT_APMRESUMEAUTOMATIC)){
-   resetSpikes();endAlertDemo();closeAlertView();postRefresh();
+   resetLimits();endAlertDemo();closeAlertView();postRefresh();
   }
   return TRUE;
  case WM_ENDSESSION:if(w)stopTrace();return 0;

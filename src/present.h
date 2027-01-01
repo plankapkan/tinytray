@@ -56,7 +56,7 @@ static BOOL framesWanted(void){
  if(icons&TI_BIT(TI_FPS))return TRUE;
  if((icons&TI_BIT(TI_GENERATED))&&cfg.quality==QUALITY_FINE)return TRUE;
  // A hardware alert alone must not start a new ETW session.
- return (popupMetrics(&cfg.alerts)&TI_BIT(TI_FPS))||(stripNeeded(&cfg)&&stripFrames(&cfg));
+ return (limitMetrics(&cfg.alerts)&TI_BIT(TI_FPS))||(stripNeeded(&cfg)&&stripFrames(&cfg));
 }
 static void syncDisplay(HWND window){
  HMONITOR screen=MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST);
@@ -154,7 +154,7 @@ static void setTarget(DWORD pid){
   if(!targetProcess)targetProcess=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);
   if(!targetProcess||!processName(targetProcess,targetName))wsprintfW(targetName,L"PID %lu",pid);
  }
- data.fps=data.low=data.high=data.generated=data.count=0;prevTime=0;clearFrameSpike();
+ data.fps=data.low=data.high=data.generated=data.count=0;prevTime=0;clearFrameLimit();
  frameSource=FPS_NONE;emptySamples=0;wddmStatus=0;
  InterlockedExchange(&target,pid);
 }

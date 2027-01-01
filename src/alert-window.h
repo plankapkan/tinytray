@@ -1,6 +1,6 @@
 // An independent click-through top-level strip. It never shows, re-parents or
 // moves the shell taskbar and never changes the foreground game or F3 binding.
-static struct {HWND hwnd;Surface pixels;RECT bounds;int example;BOOL limitExample;} alertView;
+static struct {HWND hwnd;Surface pixels;RECT bounds;int example;} alertView;
 static BOOL alertOverlaps(POINT pos,int w,int h){
  RECT box={pos.x,pos.y,pos.x+w,pos.y+h},cross;
  return alertView.hwnd&&IntersectRect(&cross,&box,&alertView.bounds);
@@ -10,40 +10,32 @@ static void closeAlertView(void){
  alertView.hwnd=NULL;SetRectEmpty(&alertView.bounds);dropSurface(&alertView.pixels);
 }
 static void endAlertDemo(void){
- if(!alertDemoUntil)return;
- alertDemoUntil=0;closeAlertView();postRefresh();
+ if(!alertDemo)return;
+ alertDemo=FALSE;postRefresh();
 }
-// Demonstrations use their own metrics. They never enter live history.
+// Examples never enter the live data, condition state or measurement history.
 static int releaseValue(int i){
  int gap=max(1,cfg.alerts.margin[i]);
  return cfg.alerts.limit[i]+(i==TI_FPS?gap:-gap);
 }
-static Metrics alertExample(int metric,int level,BOOL fixed){
+static Metrics alertExample(unsigned selected){
  Metrics m=example(FALSE);
- int step=cfg.alerts.steps[metric][level-1],peak=cfg.alerts.steps[metric][2];
- int v=min(20,max(0,100-peak))+step;
- if(fixed){
-  v=cfg.alerts.limit[metric];
-  if(level==2)v=(v+releaseValue(metric)+(metric!=TI_FPS))/2;
-  if(level==3)v=releaseValue(metric);
- }else if(metric==TI_CPU_TEMP||metric==TI_GPU_TEMP)v=(metric==TI_CPU_TEMP?48:43)+step;
- else if(metric==TI_FPS)v=max(1,144*(100-step)/100);
- switch(metric){
- case TI_CPU:m.cpu=v;m.peak=max(m.peak,m.cpu);break;
- case TI_PEAK:m.cpu=min(15,v);m.peak=v;break;
- case TI_CPU_TEMP:m.cpuTemp=v;break;
- case TI_GPU:m.gpu=v;break;
- case TI_GPU_TEMP:m.gpuTemp=v;break;
- case TI_RAM:m.ramPct=v;m.ram=MulDiv(v,m.ramTotal,100);break;
- case TI_VRAM:m.vram=MulDiv(v,m.vramTotal,100);break;
- case TI_FPS:m.fps=v;m.low=max(1,v-3);m.high=v+4;break;
+ for(int i=0;i<TI_COUNT;i++)if(selected&TI_BIT(i)){
+  int v=cfg.alerts.limit[i];
+  switch(i){
+  case TI_CPU:m.cpu=v;m.peak=max(m.peak,m.cpu);break;
+  case TI_PEAK:m.cpu=min(m.cpu,v);m.peak=max(m.cpu,v);break;
+  case TI_CPU_TEMP:m.cpuTemp=v;break;
+  case TI_GPU:m.gpu=v;break;
+  case TI_GPU_TEMP:m.gpuTemp=v;break;
+  case TI_RAM:m.ramPct=v;m.ram=MulDiv(v,m.ramTotal,100);break;
+  case TI_VRAM:m.vram=MulDiv(v,m.vramTotal,100);break;
+  case TI_FPS:m.fps=v;m.low=max(1,v-3);m.high=v+4;break;
+  }
+  if(i==TI_GPU||i==TI_RAM)
+   pushLoad(&m.loads[i==TI_GPU?PLOT_GPU:PLOT_RAM],LOAD_CAPACITY-1,v);
+  if(i==TI_FPS){m.values[m.count-1]=m.fps;m.lows[m.count-1]=m.low;}
  }
- if(metric==TI_GPU||metric==TI_RAM)
-  pushLoad(&m.loads[metric==TI_GPU?PLOT_GPU:PLOT_RAM],LOAD_CAPACITY-1,v);
- if(metric==TI_FPS){
-  m.values[m.count-1]=m.fps;m.lows[m.count-1]=m.low;
- }
- if(!fixed)m.level[metric]=(BYTE)level;
  return m;
 }
 // Triggers can be armed even with all normal display modes disabled. Include
@@ -110,10 +102,11 @@ static BOOL paintAlert(void){
  Slot area=alertSlot(screen.right-screen.left);
  Surface *s=&alertView.pixels;
  Metrics demo;unsigned causes=activeAlertBits();
- if(alertDemoUntil){
-  demo=alertExample(alertView.example,alertView.limitExample?1:3,alertView.limitExample);causes=TI_BIT(alertView.example);
+ if(alertDemo){
+  causes=cfg.alerts.requireAll&&cfg.alerts.limitMask?cfg.alerts.limitMask:TI_BIT(alertView.example);
+  demo=alertExample(causes);
  }
- if(!prepareAlert(alertDemoUntil?&demo:&data,causes,s,screen,area))return FALSE;
+ if(!prepareAlert(alertDemo?&demo:&data,causes,s,screen,area))return FALSE;
  POINT pos=alertPoint(screen,area,s->w,s->h),src={0};
  SIZE size={s->w,s->h};
  BLENDFUNCTION bf={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
@@ -125,6 +118,6 @@ static BOOL paintAlert(void){
  return SetWindowPos(alertView.hwnd,HWND_TOPMOST,pos.x,pos.y,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_SHOWWINDOW);
 }
 static void syncAlertView(void){
- if(!activeAlertBits()&&!alertDemoUntil){if(alertView.hwnd)closeAlertView();return;}
+ if(!activeAlertBits()&&!alertDemo){if(alertView.hwnd)closeAlertView();return;}
  if(!paintAlert())closeAlertView();
 }

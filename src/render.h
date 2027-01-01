@@ -90,18 +90,10 @@ static void writeAt(Paint *p,int x,int baseline,int font,COLORREF color,PCWSTR s
  HGDIOBJ old=SelectObject(p->dc,p->font[font]);SetTextColor(p->dc,ink(p,color));
  TextOutW(p->dc,x,baseline-p->ascent[font],str,lstrlenW(str));SelectObject(p->dc,old);
 }
-static void coloredWord(Paint *p,int f,COLORREF color,PCWSTR str){
+static void word(Paint *p,int f,int c,PCWSTR str){
  int y=p->bottom;
  if(f==F_UNIT && cfg.show[O_SMALL])y-=px(p,6);
- writeAt(p,p->x,y,f,color,str);p->x+=textWidth(p,f,str);
-}
-static void word(Paint *p,int f,int c,PCWSTR str){coloredWord(p,f,cfg.color[c],str);}
-// Only change the indicated reading. Labels, denominators, units, layout,
-// the white alpha pass and the independent numeric icon colors are unchanged.
-static void numberWord(Paint *p,int metric,int normal,PCWSTR str){
- int level=p->m->level[metric];
- COLORREF color=level>=1&&level<=3?cfg.alerts.ink[level-1]:cfg.color[normal];
- coloredWord(p,F_VALUE,color,str);
+ writeAt(p,p->x,y,f,cfg.color[c],str);p->x+=textWidth(p,f,str);
 }
 static void label(Paint *p,int color,PCWSTR str){
  if(cfg.show[O_LABEL]){word(p,F_LABEL,color,str);p->x+=max(1,gap(p)-px(p,2));}
@@ -115,16 +107,15 @@ static void divider(Paint *p){
  }
  p->x+=gap(p);
 }
-static void temperature(Paint *p,int metric,int value){
+static void temperature(Paint *p,int value){
  WCHAR str[16];wsprintfW(str,L"%d",cfg.show[O_FAHRENHEIT]?(value*9+2)/5+32:value);
- numberWord(p,metric,SECONDARY,str);
+ word(p,F_VALUE,SECONDARY,str);
  if(cfg.show[O_UNIT])word(p,F_UNIT,UNIT,cfg.show[O_FAHRENHEIT]?L"°F":L"°C");
 }
-static void memoryText(Paint *p,int metric,int used,int total,BOOL showUsed,BOOL showTotal,int color){
+static void memoryText(Paint *p,int used,int total,BOOL showUsed,BOOL showTotal,int color){
  WCHAR s[32];
  if(showUsed){wsprintfW(s,L"%d.%d",used/10,used%10);
-  if(cfg.show[O_WARN]&&total&&used>total)word(p,F_VALUE,STUTTER,s);
-  else numberWord(p,metric,color,s);}
+  word(p,F_VALUE,cfg.show[O_WARN] && total && used>total?STUTTER:color,s);}
  if(showTotal){
   wsprintfW(s,showUsed?L"/%d.%d":L"%d.%d",total/10,total%10);
   word(p,F_VALUE,color,s);
@@ -225,7 +216,7 @@ static void block(Paint *p,int id){
   if(on[O_FPS]||(on[O_EXTREMA]&&m->high)){
    if(p->x>base)divider(p);
    label(p,FPS_COLOR,L"FPS");
-   if(on[O_FPS]){wsprintfW(s,L"%d",m->fps);numberWord(p,TI_FPS,VALUE,s);}
+   if(on[O_FPS]){wsprintfW(s,L"%d",m->fps);word(p,F_VALUE,VALUE,s);}
    if(on[O_EXTREMA]&&m->high){
     if(on[O_FPS])p->x+=px(p,2);
     wsprintfW(s,L"↓%d",m->low);word(p,F_VALUE,stutter(m->low,m->fps)?STUTTER:SECONDARY,s);
@@ -238,8 +229,8 @@ static void block(Paint *p,int id){
   BOOL clock=(on[O_FREQ]||on[O_FREQMAX])&&m->clock>0;
   if(!on[O_CPU]&&!on[O_PEAK]&&!temp&&!clock&&!(on[O_CORES]&&m->num))return;
   label(p,CPU_COLOR,L"CPU");int a=p->x;
-  if(on[O_CPU]){wsprintfW(s,L"%d%%",m->cpu);numberWord(p,TI_CPU,VALUE,s);}
-  if(on[O_PEAK]){wsprintfW(s,on[O_CPU]?L"/↑%d%%":L"↑%d%%",m->peak);numberWord(p,TI_PEAK,VALUE,s);}
+  if(on[O_CPU]){wsprintfW(s,L"%d%%",m->cpu);word(p,F_VALUE,VALUE,s);}
+  if(on[O_PEAK]){wsprintfW(s,on[O_CPU]?L"/↑%d%%":L"↑%d%%",m->peak);word(p,F_VALUE,VALUE,s);}
   if(on[O_CORES]&&m->num){
    if(p->x>a){
     if(!p->shrink&&on[O_ALIGN]&&on[O_CPU]&&on[O_PEAK])p->x=max(p->x,a+textWidth(p,F_VALUE,L"100%/↑100%"));
@@ -247,7 +238,7 @@ static void block(Paint *p,int id){
    }
    coreBars(p);
   }
-  if(temp){if(p->x>a)p->x+=spacing+px(p,2);temperature(p,TI_CPU_TEMP,m->cpuTemp);}
+  if(temp){if(p->x>a)p->x+=spacing+px(p,2);temperature(p,m->cpuTemp);}
   if(clock){
    if(p->x>a)p->x+=2*spacing+(p->shrink?0:px(p,3));
    if(on[O_FREQ]){wsprintfW(s,L"%d.%02d",m->clock/100,m->clock%100);word(p,F_VALUE,SECONDARY,s);}
@@ -263,24 +254,24 @@ static void block(Paint *p,int id){
   BOOL plot=cfg.plots[PLOT_GPU].enabled&&m->gpu>=0;
   if(!load&&!temp&&!mem&&!plot)return;
   label(p,GPU_COLOR,L"GPU");int a=p->x;
-  if(load){wsprintfW(s,L"%d%%",m->gpu);numberWord(p,TI_GPU,VALUE,s);}
+  if(load){wsprintfW(s,L"%d%%",m->gpu);word(p,F_VALUE,VALUE,s);}
   if(plot){if(p->x>a)p->x+=spacing;loadChart(p,PLOT_GPU);}
   if(temp){
    if(p->x>a)p->x+=2*spacing+px(p,3);
-   temperature(p,TI_GPU_TEMP,m->gpuTemp);
+   temperature(p,m->gpuTemp);
   }
   if(mem){
    if(p->x>a)p->x+=2*spacing+px(p,3);
-   memoryText(p,TI_VRAM,m->vram,m->vramTotal,on[O_USEDVRAM],on[O_TOTALVRAM],SECONDARY);
+   memoryText(p,m->vram,m->vramTotal,on[O_USEDVRAM],on[O_TOTALVRAM],SECONDARY);
   }
  }else if(id==BLOCK_RAM){
   BOOL plot=cfg.plots[PLOT_RAM].enabled;
   if(!m->ramTotal||(!on[O_USEDMEM]&&!on[O_TOTALMEM]&&!on[O_MEMPERCENT]&&!plot))return;
   label(p,RAM_COLOR,L"RAM");int a=p->x;
-  if(on[O_USEDMEM]||on[O_TOTALMEM])memoryText(p,TI_RAM,m->ram,m->ramTotal,on[O_USEDMEM],on[O_TOTALMEM],VALUE);
+  if(on[O_USEDMEM]||on[O_TOTALMEM])memoryText(p,m->ram,m->ramTotal,on[O_USEDMEM],on[O_TOTALMEM],VALUE);
   if(on[O_MEMPERCENT]){
    if(p->x>a)p->x+=spacing;
-   wsprintfW(s,L"%d%%",m->ramPct);numberWord(p,TI_RAM,VALUE,s);
+   wsprintfW(s,L"%d%%",m->ramPct);word(p,F_VALUE,VALUE,s);
   }
   if(plot){if(p->x>a)p->x+=spacing;loadChart(p,PLOT_RAM);}
  }

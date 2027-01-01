@@ -126,8 +126,7 @@ static void state(BOOL visible){
  }
 }
 static void loadForTest(void){
- DWORD n=sizeof cfg;
- if(RegGetValueW(HKEY_CURRENT_USER,regPath,L"Profile",RRF_RT_REG_BINARY,NULL,&cfg,&n)!=ERROR_SUCCESS||!decodeConfig(&cfg,n,TRUE))cfg=preset(0);
+ loadConfig();
  // RegisterHotKey is shared even across separate desktops. Never reserve a
  // normal user's shortcut for the duration of a benchmark.
  cfg.game.modifiers=MOD_CONTROL|MOD_SHIFT|MOD_ALT;cfg.game.key=VK_F23;

@@ -40,10 +40,8 @@ enum {
  A_ICON_PICK=410,A_ICON_TOGGLE=420,A_TINT=430,A_WARM=435,A_HOT,A_FIXED,A_LEVEL=440,A_SWATCH=450,
  A_ICON_VIEW=470,A_NUM_OUTLINE=472,A_NUM_SIZE,A_NUM_RESET,A_MARK_COLOR,A_ICON_UNIT,A_TEMP_UNIT=477,A_NUM_WINDOWS=479,A_MARK=480,A_NUM_WEIGHT=490,A_MARK_WEIGHT=500,A_STARTUP=510,A_STARTUP_RETRY,
  A_PLOT_ENABLE=520,A_PLOT_OPEN=524,A_PLOT_STYLE=530,A_PLOT_TINT=535,A_PLOT_SCALE=540,A_PLOT_SECONDS,A_PLOT_WIDTH,A_PLOT_HEIGHT,
- A_AL_COLOR=550,A_AL_POPUP,A_AL_TEST,A_AL_RESET,A_AL_WINDOW,A_AL_HOLD,A_AL_DURATION,A_AL_QUIET,
- A_AL_VIEW=560,A_AL_PLACE=563,A_AL_MIN=566,A_AL_INK=570,A_AL_STEP=573,
- A_AL_PICK=580,A_AL_TINT=590,A_AL_TRIGGER=600,A_AL_FIXED=610,
- A_AL_SUSTAIN=620,A_AL_LIMIT,A_AL_MARGIN,A_AL_COMBINE=624,A_AL_ONLY=627,A_AL_EDIT=630
+ A_AL_ENABLE=550,A_AL_TEST,A_AL_RESET,A_AL_LIMIT,A_AL_MARGIN,A_AL_SHOW_DELAY,A_AL_HIDE_DELAY,
+ A_AL_PLACE=560,A_AL_COMBINE=563,A_AL_ONLY=565,A_AL_PICK=570,A_AL_FIXED=580
 };
 typedef struct {int id,x,y,w,h,lo,hi;int *slider;} Hit;
 typedef struct {FILETIME time; Config config;} RestorePoint;
@@ -58,7 +56,7 @@ typedef struct {
  int count,scale,width,modal;
  BOOL keyboard,recording,previewOnly;
  int previewTarget,wheelTarget,iconIndex;
- int alertIndex,alertPage,alertCacheIndex;
+ int alertIndex,alertCacheIndex;
  BOOL alertCache;
  BOOL iconFonts;
  int fontScope,fontIndex,fontTop,wheel,seekLength;
@@ -178,11 +176,11 @@ static int shownFrameMode(void){
 }
 static int frameMode(const Config *c){
  return (c->enabled[BLOCK_FPS]||(selectedIcons(c)&TI_FRAMES)||
-         (popupMetrics(&c->alerts)&TI_BIT(TI_FPS)))?c->quality:QUALITY_OFF;
+         (limitMetrics(&c->alerts)&TI_BIT(TI_FPS)))?c->quality:QUALITY_OFF;
 }
 static void setFrameMode(int mode){
  cfg.quality=mode;
- if(mode&&!(selectedIcons(&cfg)&TI_FRAMES)&&!(popupMetrics(&cfg.alerts)&TI_BIT(TI_FPS)))cfg.enabled[BLOCK_FPS]=1;
+ if(mode&&!(selectedIcons(&cfg)&TI_FRAMES)&&!(limitMetrics(&cfg.alerts)&TI_BIT(TI_FPS)))cfg.enabled[BLOCK_FPS]=1;
 }
 static BOOL isHot(int id){return ui.hot==id || (ui.keyboard && ui.focus==id);}
 static void hit(int id,int x,int y,int w,int h){

@@ -4,30 +4,27 @@ static const WCHAR historyName[]=L"StyleHistory";
 static BOOL readHistory(void){
  if(ui.historyLoaded)return !ui.historyError;
  ui.historyLoaded=TRUE;ui.historyError=FALSE;
- DWORD n=sizeof ui.history;
- StyleHistory h={0};
- LSTATUS rc=RegGetValueW(HKEY_CURRENT_USER,regPath,historyName,RRF_RT_REG_BINARY,NULL,&h,&n);
+ BYTE raw[sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+PROFILE_CAPACITY)];
+ DWORD n=sizeof raw;
+ LSTATUS rc=RegGetValueW(HKEY_CURRENT_USER,regPath,historyName,RRF_RT_REG_BINARY,NULL,raw,&n);
  if(rc==ERROR_FILE_NOT_FOUND||rc==ERROR_PATH_NOT_FOUND){ui.history=(StyleHistory){0};return TRUE;}
- // Each release saves a fixed array of timestamp/profile pairs. Decode
- // the old stride before expanding the entries into the current structure.
- DWORD size=n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V7_SIZE)?V7_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V8_SIZE)?V8_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V9_SIZE)?V9_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V10_SIZE)?V10_SIZE:
-            n==sizeof(int)+HISTORY_COUNT*(sizeof(FILETIME)+V11_SIZE)?V11_SIZE:0;
- if(rc==ERROR_SUCCESS&&size&&
-    h.count>=0&&h.count<=HISTORY_COUNT){
-  StyleHistory expanded={.count=h.count};
-  for(int i=0;i<h.count;i++){
-   const BYTE *entry=(const BYTE*)&h+sizeof(int)+i*(sizeof(FILETIME)+size);
-   memcpy(&expanded.items[i].time,entry,sizeof(FILETIME));
-   memcpy(&expanded.items[i].config,entry+sizeof(FILETIME),size);
-   if(!decodeConfig(&expanded.items[i].config,size,FALSE))rc=ERROR_INVALID_DATA;
+ // History uses a fixed stride even when only some of the slots are filled.
+ // Read into a separate buffer so both larger and smaller old profiles fit.
+ StyleHistory h={0};
+ BOOL ok=rc==ERROR_SUCCESS&&n>=sizeof(int)&&n<=sizeof raw&&(n-sizeof(int))%HISTORY_COUNT==0;
+ if(ok){
+  memcpy(&h.count,raw,sizeof(int));
+  DWORD stride=(n-sizeof(int))/HISTORY_COUNT;
+  DWORD size=stride>=sizeof(FILETIME)?stride-sizeof(FILETIME):0;
+  ok=h.count>=0&&h.count<=HISTORY_COUNT&&
+     (size==sizeof(Config)||size==V12_SIZE||size==V11_SIZE||size==V10_SIZE||
+      size==V9_SIZE||size==V8_SIZE||size==V7_SIZE);
+  for(int i=0;ok&&i<h.count;i++){
+   const BYTE *entry=raw+sizeof(int)+i*stride;
+   memcpy(&h.items[i].time,entry,sizeof(FILETIME));
+   ok=readProfileBytes(&h.items[i].config,entry+sizeof(FILETIME),size,FALSE);
   }
-  h=expanded;n=sizeof h;
  }
- BOOL ok=rc==ERROR_SUCCESS&&n==sizeof h&&h.count>=0&&h.count<=HISTORY_COUNT;
- for(int i=0;ok&&i<h.count;i++)ok=valid(&h.items[i].config);
  if(!ok){ui.historyError=TRUE;ui.history=(StyleHistory){0};return FALSE;}
  ui.history=h;return TRUE;
 }

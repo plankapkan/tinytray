@@ -47,7 +47,7 @@ static unsigned stripSensors(const Config *c){
  return bits;
 }
 static unsigned wantedSensors(const Config *c){
- unsigned bits=iconSensors(c)|metricSensors(popupMetrics(&c->alerts));
+ unsigned bits=iconSensors(c)|metricSensors(limitMetrics(&c->alerts));
  if(stripNeeded(c))bits|=stripSensors(c);
  else if(activeAlertBits()){
   unsigned extra=stripSensors(c);

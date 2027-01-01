@@ -40,8 +40,8 @@ static void headings(void){
   const WCHAR *names[]={L"Состав строки",L"Графики",L"Оповещения"};
   subpages(order,names,3);
   if(ui.page==PG_ALERTS){
-   txt(U_SMALL,UI_X+444,y,UI_R-UI_X-681,38,UI_SUB,alertLimitTab()?L"Пример одного условия":L"Примеры трёх уровней",DT_LEFT);
-   button(A_AL_TEST,UI_R-219,y,219,38,alertDemoUntil?L"Скрыть пример":L"Проверить на экране",!!alertDemoUntil);
+   txt(U_SMALL,UI_X+444,y,UI_R-UI_X-681,38,UI_SUB,L"Автопоказ по порогу",DT_LEFT);
+   button(A_AL_TEST,UI_R-219,y,219,38,alertDemo?L"Скрыть пример":L"Показать пример",!!alertDemo);
    return;
   }
  }else if(page==PG_LOOK){
@@ -90,7 +90,7 @@ static void footer(void){
   button(A_UNDO,x,UI_BOTTOM+13,202,39,L"Отменить примерку",FALSE);
   x+=218;
  }
- PCWSTR status=ui.notice[0]?ui.notice:alertDemoUntil?L"На экране пример на 6 секунд. Нажмите Esc, чтобы скрыть.":traySample?L"Образец на панели виден 10 секунд. Esc вернёт текущие данные.":
+ PCWSTR status=ui.notice[0]?ui.notice:alertDemo?L"На экране пример. Нажмите Esc, чтобы вернуться к текущим показаниям.":traySample?L"Образец на панели виден 10 секунд. Esc вернёт текущие данные.":
   ui.sampleWindow?L"Образец на экране в масштабе 1:1. Нажмите Esc, чтобы скрыть.":ui.trying?L"После сохранения прежний вид останется в истории.":
   startupEdit()>0?L"При сохранении TinyTray настроит запуск с правами администратора.":
   startupEdit()<0?L"Нажмите «Сохранить», чтобы отключить автозапуск.":
@@ -113,7 +113,8 @@ static void drawSettingsPart(BOOL previewOnly){
  SetMapMode(ui.dc,MM_ANISOTROPIC);SetWindowExtEx(ui.dc,UI_W,UI_H,NULL);SetViewportExtEx(ui.dc,w,h,NULL);
  if(previewOnly){
   if(ui.page==PG_ICONS)drawIconValues();
-  else if(ui.page!=PG_PROFILES&&ui.page!=PG_ALERTS)drawPreview();
+  else if(ui.page==PG_ALERTS)drawLiveLimits();
+  else if(ui.page!=PG_PROFILES)drawPreview();
  }else{
   ui.count=0;box(0,0,UI_W,UI_H,0,UI_BG);
   navigation();
